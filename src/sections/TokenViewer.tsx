@@ -29,6 +29,50 @@ const COLORS = [
   "bg-teal-200",
 ];
 
+const COLORS_FG = [
+  "text-sky-500",
+  "text-amber-500",
+  "text-blue-500",
+  "text-green-500",
+  "text-orange-500",
+  "text-cyan-500",
+  "text-gray-500",
+  "text-purple-500",
+  "text-indigo-500",
+  "text-lime-500",
+  "text-rose-500",
+  "text-violet-500",
+  "text-yellow-500",
+  "text-emerald-500",
+  "text-zinc-500",
+  "text-red-500",
+  "text-fuchsia-500",
+  "text-pink-500",
+  "text-teal-500",
+];
+
+const COLORS_UNDERLINE = [
+  "decoration-sky-500",
+  "decoration-amber-500",
+  "decoration-blue-500",
+  "decoration-green-500",
+  "decoration-orange-500",
+  "decoration-cyan-500",
+  "decoration-gray-500",
+  "decoration-purple-500",
+  "decoration-indigo-500",
+  "decoration-lime-500",
+  "decoration-rose-500",
+  "decoration-violet-500",
+  "decoration-yellow-500",
+  "decoration-emerald-500",
+  "decoration-zinc-500",
+  "decoration-red-500",
+  "decoration-fuchsia-500",
+  "decoration-pink-500",
+  "decoration-teal-500",
+];
+
 const PRICING: Record<string, BN> = {
   "gpt-4": BN("0.03").div(1000),
   "gpt-4-1106-preview": BN("0.01").div(1000),
@@ -84,30 +128,35 @@ export function TokenViewer(props: {
         )}
       </div>
 
-      <pre className="min-h-[256px] max-w-[100vw] overflow-auto whitespace-pre-wrap break-all rounded-md border bg-slate-50 p-4 shadow-sm">
-        {props.data?.segments?.map(({ text, tokens }, idx) => (
-          <span
-            key={idx}
-            onMouseEnter={() => setIndexHover(idx)}
-            onMouseLeave={() => setIndexHover(null)}
-            className={cn(
-              "transition-all",
-              (indexHover == null || indexHover === idx) &&
-                COLORS[idx % COLORS.length],
-              props.isFetching && "opacity-50"
-            )}
-          >
-            <Link
-              href={`${props.isOpenAI ? "openai" : ""}/${props.model}/${
-                tokens[0]?.id
-              }`}
+      <pre className="min-h-[256px] max-w-[100vw] overflow-auto whitespace-pre-wrap break-all  border bg-slate-50 p-4 leading-8 shadow-sm">
+        <ruby>
+          {props.data?.segments?.map(({ text, tokens }, idx) => (
+            <span
+              key={idx}
+              onMouseEnter={() => setIndexHover(idx)}
+              onMouseLeave={() => setIndexHover(null)}
+              className={cn(
+                " group underline decoration-4 underline-offset-4 transition-all",
+                (indexHover == null || indexHover === idx) &&
+                  COLORS_UNDERLINE[idx % COLORS_UNDERLINE.length],
+                props.isFetching && "opacity-50"
+              )}
             >
-              {showWhitespace || indexHover === idx
-                ? encodeWhitespace(text)
-                : text}
-            </Link>
-          </span>
-        ))}
+              <Link
+                href={`${props.isOpenAI ? "openai" : ""}/${props.model}/${
+                  tokens[0]?.id
+                }`}
+              >
+                {showWhitespace || indexHover === idx
+                  ? encodeWhitespace(text)
+                  : text}
+              </Link>
+              <rt className="text-xxs absolute bottom-full left-[calc(50%-50px)] hidden break-keep rounded bg-white p-1 text-slate-500 shadow-sm group-hover:block">
+                {tokens.map((token) => token.id).join(" ")}
+              </rt>
+            </span>
+          ))}
+        </ruby>
       </pre>
 
       <pre
