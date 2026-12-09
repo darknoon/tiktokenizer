@@ -126,10 +126,22 @@ function whitespaceDecorations(doc: Node): Decoration[] {
     }
     const next = starts[i + 1];
     if (next && next.offset > offset + line.length) {
+      // An element of its own, so the page can tell when it is hovered and
+      // outline it: `data-newline` is the offset of the "\n" in the text
+      const at = offset + line.length;
       decorations.push(
-        Decoration.node(pos - 1, pos + line.length + 1, {
-          class: line.length > 0 ? "ws-newline" : "ws-newline ws-empty",
-        })
+        Decoration.widget(
+          pos + line.length,
+          () => {
+            const mark = document.createElement("span");
+            mark.className = "ws-newline";
+            mark.textContent = "↵";
+            mark.contentEditable = "false";
+            mark.dataset.newline = String(at);
+            return mark;
+          },
+          { side: 1, key: `newline-${at}`, ignoreSelection: true }
+        )
       );
     }
   });
@@ -240,8 +252,7 @@ export function Editor(props: {
       attributes: {
         // Wrapping comes from prosemirror.css: `white-space: break-spaces`, so
         // a long run of spaces wraps instead of hanging past the edge
-        class:
-          "flex-1 py-2 font-mono text-sm leading-6 outline-none",
+        class: "flex-1 py-2 font-mono text-sm leading-6 outline-none",
       },
       // The default parser collapses blank lines
       // Full-page editor: the page scrolls, and the caret keeps clear of the edges
