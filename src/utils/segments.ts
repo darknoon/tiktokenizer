@@ -45,9 +45,10 @@ export function getTiktokenSegments(
 export function getHuggingfaceSegments(
   tokenizer: PreTrainedTokenizer,
   inputText: string,
-  removeFirstToken = false
+  removeFirstToken = false,
+  encoded?: number[]
 ): Segment[] {
-  const tokens = tokenizer.encode(inputText);
+  const tokens = encoded ? [...encoded] : tokenizer.encode(inputText);
   if (removeFirstToken) {
     // remove first token, which is always <s> if we're on llama2
     tokens.shift();
@@ -56,27 +57,32 @@ export function getHuggingfaceSegments(
   const segments: { text: string; tokens: { id: number; idx: number }[] }[] =
     [];
 
-  let inputGraphemes = graphemer.splitGraphemes(inputText);
+  const inputGraphemes = graphemer.splitGraphemes(inputText);
+  let matched = 0; // graphemes of the input already in a segment
   const tokenStrs = tokenizer.model.convert_ids_to_tokens(tokens);
 
+  // A segment's text is what its tokens add to the text decoded so far.
+  // Decoding from the last finished token (as context) instead of from the
+  // start gives the same difference, without the cost growing with the text.
   let startTokenIdx = 0;
+  let prev = tokenizer.decoder(tokenStrs.slice(0, 1));
   let tokenAcc: { id: number; idx: number }[] = [];
 
   for (let idx = 0; idx < tokens.length; idx++) {
     tokenAcc.push({ id: tokens[idx]!, idx });
 
-    const prev = tokenizer.decoder(tokenStrs.slice(0, startTokenIdx + 1));
-    const curr = tokenizer.decoder(tokenStrs.slice(0, idx + 1));
+    const curr = tokenizer.decoder(tokenStrs.slice(startTokenIdx, idx + 1));
 
     const segmentText = prev === curr ? curr : curr.slice(prev.length);
     const graphemes = graphemer.splitGraphemes(segmentText);
 
-    if (graphemes.every((item, idx) => inputGraphemes[idx] === item)) {
+    if (graphemes.every((item, i) => inputGraphemes[matched + i] === item)) {
       segments.push({ text: segmentText, tokens: tokenAcc });
 
       tokenAcc = [];
       startTokenIdx = idx;
-      inputGraphemes = inputGraphemes.slice(graphemes.length);
+      prev = tokenizer.decoder(tokenStrs.slice(idx, idx + 1));
+      matched += graphemes.length;
     }
   }
 
