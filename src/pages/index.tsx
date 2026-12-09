@@ -34,6 +34,20 @@ import { exampleText, examplesFor, formatOf } from "~/utils/examples";
 
 const DEFAULT_EXAMPLE = "Chat";
 
+// A number in the toolbar: digits of equal width, right-aligned in a slot wide
+// enough for its largest value ("1,000,000" tokens)
+const NUMBER = "inline-block text-right font-semibold tabular-nums";
+
+const formatPerplexity = (ppl: number | null) =>
+  ppl == null
+    ? "–"
+    : ppl >= 99999.5
+    ? ppl.toExponential(1)
+    : ppl.toLocaleString("en-US", {
+        minimumFractionDigits: ppl < 1000 ? 1 : 0,
+        maximumFractionDigits: ppl < 1000 ? 1 : 0,
+      });
+
 // Every toolbar control: plain text or an icon, with only a hover background
 const ITEM =
   "flex h-8 shrink-0 items-center gap-1 rounded-md px-2 hover:bg-slate-100 hover:text-slate-900";
@@ -311,35 +325,38 @@ const Home: NextPage<
           <h1 className="shrink-0 font-semibold">Tiktokenizer</h1>
 
           <div className="flex min-w-0 items-center gap-2">
+            {/* Fixed-width number slots, so nothing moves as the counts change;
+                perplexity comes first so that showing it moves nothing either */}
+            {highlight === "logprobs" && (
+              <p className="hidden shrink-0 sm:block" title={scoreError}>
+                <span
+                  className={cn(
+                    NUMBER,
+                    "min-w-[7ch]",
+                    scoreError != null && "text-red-600"
+                  )}
+                >
+                  {logprobs != null
+                    ? formatPerplexity(perplexity(logprobs))
+                    : scoreError != null
+                    ? "failed"
+                    : scorable
+                    ? "…"
+                    : "–"}
+                </span>{" "}
+                <span className="text-slate-500">ppl</span>
+              </p>
+            )}
             <p className="shrink-0">
-              <span className="font-semibold tabular-nums">{tokenCount}</span>{" "}
+              <span className={cn(NUMBER, "min-w-[9ch]")}>
+                {tokenCount.toLocaleString("en-US")}
+              </span>{" "}
               <span className="text-slate-500">tokens</span>
             </p>
             {pricing != null && (
               <p className="hidden shrink-0 tabular-nums text-slate-500 md:block">
                 ${pricing.multipliedBy(tokenCount).toFixed()}
               </p>
-            )}
-            {logprobs != null ? (
-              <p className="hidden shrink-0 sm:block">
-                <span className="font-semibold tabular-nums">
-                  {perplexity(logprobs)?.toFixed(1) ?? "–"}
-                </span>{" "}
-                <span className="text-slate-500">ppl</span>
-              </p>
-            ) : scoreError != null ? (
-              <p
-                className="hidden shrink-0 text-red-600 sm:block"
-                title={scoreError}
-              >
-                logprobs failed
-              </p>
-            ) : (
-              scorable && (
-                <p className="hidden shrink-0 text-slate-500 sm:block">
-                  scoring…
-                </p>
-              )
             )}
 
             <Popover open={examplesOpen} onOpenChange={setExamplesOpen}>
@@ -374,9 +391,9 @@ const Home: NextPage<
                 <button
                   type="button"
                   aria-label="View"
-                  className={cn(ITEM, "capitalize")}
+                  className={cn(ITEM, "justify-between capitalize")}
                 >
-                  {highlight}
+                  <span className="min-w-[8ch]">{highlight}</span>
                   <ChevronDown size={14} className="opacity-50" />
                 </button>
               </PopoverTrigger>
