@@ -301,13 +301,13 @@ const Home: NextPage<
       </Head>
       <main
         className={cn(
-          "mx-auto flex min-h-screen flex-col gap-4 p-8",
+          "mx-auto flex min-h-screen flex-col gap-2 px-8 pb-8",
           columns === 1 ? "max-w-[900px]" : "max-w-[1400px]"
         )}
       >
         {/* Always one line: when space runs out the model name truncates and
             the price and score status drop out */}
-        <div className="sticky top-0 z-20 -my-2 flex items-center justify-between gap-4 whitespace-nowrap bg-white py-2 text-sm">
+        <div className="sticky top-0 z-20 flex items-center justify-between gap-4 whitespace-nowrap bg-white py-4 text-sm">
           <h1 className="shrink-0 font-semibold">Tiktokenizer</h1>
 
           <div className="flex min-w-0 items-center gap-2">
@@ -582,7 +582,7 @@ const Home: NextPage<
             }
           `}
         </style>
-        <div className="flex justify-between text-center md:mt-6">
+        <div className="mt-2 flex justify-between text-center md:mt-6">
           <p className=" text-sm text-slate-400">
             Built by{" "}
             <a
