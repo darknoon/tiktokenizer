@@ -107,6 +107,32 @@ function useDebounced<T>(value: T, ms: number): T {
   return settled;
 }
 
+/**
+ * Like useState, but kept in localStorage across reloads. The stored value is
+ * read after mount, so the server render and hydration use `initial`.
+ */
+function useStoredState<T>(key: string, initial: T) {
+  const [value, setValue] = useState(initial);
+  const [loaded, setLoaded] = useState(false);
+  useEffect(() => {
+    const raw = localStorage.getItem(key);
+    if (raw != null) {
+      try {
+        setValue(JSON.parse(raw) as T);
+      } catch {
+        // Unreadable: keep the default
+      }
+    }
+    setLoaded(true);
+  }, [key]);
+  useEffect(() => {
+    if (loaded) localStorage.setItem(key, JSON.stringify(value));
+  }, [key, value, loaded]);
+  return [value, setValue] as const;
+}
+
+const TEXT_KEY = "tiktokenizer:text";
+
 function useQueryParamsState() {
   const router = useRouter();
 
@@ -161,7 +187,10 @@ const Home: NextPage<
     below: boolean;
   } | null>(null);
   // 1: token ids appear on hover. 2: ids are listed beside the editor.
-  const [columns, setColumns] = useState<1 | 2>(1);
+  const [columns, setColumns] = useStoredState<1 | 2>(
+    "tiktokenizer:columns",
+    1
+  );
   // Hover feedback is off while typing, until the mouse really moves again
   const [typing, setTyping] = useState(false);
   const mouse = useRef({ x: 0, y: 0 });
@@ -181,10 +210,34 @@ const Home: NextPage<
     exampleText(DEFAULT_EXAMPLE, seedFormat) ??
     "";
   const text = draft ?? seed;
-  const [whitespace, setWhitespace] = useState(true);
+
+  // Edited text survives a reload. An example that was only loaded is not
+  // saved, so it still follows model switches.
+  const [draftLoaded, setDraftLoaded] = useState(false);
+  useEffect(() => {
+    const saved = localStorage.getItem(TEXT_KEY);
+    if (saved != null) {
+      setDraft(saved);
+      setExample((e) => ({ ...e, loads: e.loads + 1 })); // remount the editor
+    }
+    setDraftLoaded(true);
+  }, []);
+  useEffect(() => {
+    if (!draftLoaded) return;
+    if (draft == null) localStorage.removeItem(TEXT_KEY);
+    else localStorage.setItem(TEXT_KEY, draft);
+  }, [draft, draftLoaded]);
+
+  const [whitespace, setWhitespace] = useStoredState(
+    "tiktokenizer:whitespace",
+    true
+  );
   // Logprobs mode: leave tokens SFT does not train on unshaded, and out of
   // the perplexity
-  const [trainedOnly, setTrainedOnly] = useState(true);
+  const [trainedOnly, setTrainedOnly] = useStoredState(
+    "tiktokenizer:trainedOnly",
+    true
+  );
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -203,9 +256,9 @@ const Home: NextPage<
   // to the model itself, and needs a model that can be scored. "roles"
   // colours each token by the role of its message.
   const canScore = logprobModels[model] != null;
-  const [highlightChoice, setHighlight] = useState<
+  const [highlightChoice, setHighlight] = useStoredState<
     "none" | "tokens" | "roles" | "logprobs"
-  >("tokens");
+  >("tiktokenizer:highlight", "tokens");
   const highlight =
     highlightChoice === "logprobs" && !canScore ? "tokens" : highlightChoice;
   const ids = tokens?.tokens;
@@ -637,7 +690,7 @@ const Home: NextPage<
           <Editor
             // Remounts only to load an example
             key={`${example.loads}:${seed}`}
-            defaultValue={seed}
+            defaultValue={text}
             onChange={setDraft}
             segments={tokens?.segments}
             values={shownSurprisals}
