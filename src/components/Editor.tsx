@@ -238,8 +238,10 @@ export function Editor(props: {
         ],
       }),
       attributes: {
+        // Wrapping comes from prosemirror.css: `white-space: break-spaces`, so
+        // a long run of spaces wraps instead of hanging past the edge
         class:
-          "flex-1 whitespace-pre-wrap break-words p-2 font-mono text-sm leading-6 outline-none",
+          "flex-1 py-2 font-mono text-sm leading-6 outline-none",
       },
       // The default parser collapses blank lines
       // Full-page editor: the page scrolls, and the caret keeps clear of the edges
@@ -272,7 +274,7 @@ export function Editor(props: {
     <div
       ref={mount}
       // The editable element itself fills the box, so a click anywhere lands in it
-      className="relative flex min-h-[256px] flex-col rounded-md border shadow-sm focus-within:ring-2 focus-within:ring-slate-300"
+      className="relative flex min-h-[256px] flex-col"
     />
   );
 }

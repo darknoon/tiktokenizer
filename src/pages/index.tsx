@@ -199,7 +199,7 @@ const Home: NextPage<
       >
         {/* Always one line: when space runs out the model name truncates and
             the price and score status drop out */}
-        <div className="flex items-center justify-between gap-4 whitespace-nowrap text-sm">
+        <div className="sticky top-0 z-20 -my-2 flex items-center justify-between gap-4 whitespace-nowrap bg-white py-2 text-sm">
           <h1 className="shrink-0 font-semibold">Tiktokenizer</h1>
 
           <div className="flex min-w-0 items-center gap-2">
