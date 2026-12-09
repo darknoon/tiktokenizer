@@ -17,7 +17,11 @@ const requestSchema = z.object({
 });
 
 const resultSchema = z.union([
-  z.object({ logprobs: z.number().nullable().array() }),
+  z.object({
+    logprobs: z.number().nullable().array(),
+    /** Per token: the likeliest tokens at its position, as [id, logprob] */
+    top: z.tuple([z.number(), z.number()]).array().nullable().array(),
+  }),
   z.object({ error: z.string() }),
 ]);
 
@@ -77,7 +81,11 @@ export default async function handler(
     model: overrides[model] || tinkerModels[model] || model,
     tokens,
   });
-  if ("logprobs" in result && result.logprobs.length !== tokens.length) {
+  if (
+    "logprobs" in result &&
+    (result.logprobs.length !== tokens.length ||
+      result.top.length !== tokens.length)
+  ) {
     return res.status(502).json({ error: "Scores do not match the tokens" });
   }
   return res.status("error" in result ? 502 : 200).json(result);

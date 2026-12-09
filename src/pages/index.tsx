@@ -60,17 +60,27 @@ async function fetchLogprobs(model: string, tokens: number[]) {
   });
   const body = (await res.json().catch(() => ({}))) as {
     logprobs?: (number | null)[];
+    /** Per token: the likeliest tokens at its position, as [id, logprob] */
+    top?: ([number, number][] | null)[];
     error?: string;
   };
-  if (!res.ok || !body.logprobs) {
+  if (!res.ok || !body.logprobs || !body.top) {
     throw new Error(body.error ?? `Request failed (${res.status})`);
   }
-  return body.logprobs;
+  return { logprobs: body.logprobs, top: body.top };
 }
 
-/** Surprisal in bits → the probability it stands for, e.g. "12.3%" */
-const probability = (bits: string) =>
-  `${(2 ** -Number(bits) * 100).toFixed(1)}%`;
+/** A token's text with its whitespace made visible */
+const visible = (text: string) =>
+  text
+    .replace(/ /g, "\u22c5")
+    .replace(/\t/g, "\u2192")
+    .replace(/\n/g, "\u21b5");
+
+const percent = (logprob: number) => {
+  const p = Math.exp(logprob) * 100;
+  return `${p >= 10 ? p.toFixed(0) : p >= 0.1 ? p.toFixed(1) : "<0.1"}%`;
+};
 
 /** `value`, once it has stopped changing for `ms`. */
 function useDebounced<T>(value: T, ms: number): T {
@@ -98,8 +108,9 @@ function useQueryParamsState() {
 
   return [params, setParams] as const;
 }
-function tokenOutline(token: string) {
+function tokenOutline(token: string, newlines: number[]) {
   const piece = `[data-token="${token}"]`;
+  const marks = newlines.map((at) => `[data-newline="${at}"]`).join(",");
   const line = "rgb(15 23 42)";
   return `
     ${piece} {
@@ -113,6 +124,9 @@ function tokenOutline(token: string) {
     ${piece}:not(:has(+ ${piece})) { --right: 2px; }
     ${piece}:has(+ ${piece}) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
     ${piece} + ${piece} { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+    ${
+      marks || "not-a-tag"
+    } { outline: 2px solid ${line}; outline-offset: -1px; border-radius: 2px; }
   `;
 }
 
@@ -122,14 +136,14 @@ const MENU_ITEM =
 const Home: NextPage<
   InferGetServerSidePropsType<typeof getServerSideProps>
 > = () => {
-  // Hovered token: its segment index, id(s), and where it sits in the wrapper
+  // Hovered token: its segment index and where it sits in the wrapper
   const [hover, setHover] = useState<{
     token: string;
-    ids: string;
-    /** Surprisal, when the token is shaded by perplexity */
-    bits: string | null;
     left: number;
     top: number;
+    bottom: number;
+    /** Too close to the top of the window for a tooltip above it */
+    below: boolean;
   } | null>(null);
   // 1: token ids appear on hover. 2: ids are listed beside the editor.
   const [columns, setColumns] = useState<1 | 2>(1);
@@ -152,7 +166,7 @@ const Home: NextPage<
     exampleText(DEFAULT_EXAMPLE, seedFormat) ??
     "";
   const text = draft ?? seed;
-  const [whitespace, setWhitespace] = useState(false);
+  const [whitespace, setWhitespace] = useState(true);
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -188,9 +202,12 @@ const Home: NextPage<
     refetchOnWindowFocus: false,
   });
   const logprobs =
-    scorable && settledIds === ids && scores.data?.length === ids.length
-      ? scores.data
+    scorable &&
+    settledIds === ids &&
+    scores.data?.logprobs.length === ids.length
+      ? scores.data.logprobs
       : undefined;
+  const top = logprobs ? scores.data?.top : undefined;
   // While an edit is being scored, the tokens before it keep their scores
   const [lastScored, setLastScored] = useState<{
     model: AllOptions;
@@ -219,6 +236,62 @@ const Home: NextPage<
         : undefined,
     [shownLogprobs, tokens]
   );
+
+  // Where each segment starts in the text, to find the token under a newline
+  const segmentStarts = useMemo(() => {
+    let offset = 0;
+    return (tokens?.segments ?? []).map((s) => {
+      const start = offset;
+      offset += s.text.length;
+      return start;
+    });
+  }, [tokens]);
+  const segmentAt = (offset: number) => {
+    const i = segmentStarts.findIndex(
+      (start, i) => offset < start + tokens!.segments![i]!.text.length
+    );
+    return i < 0 ? null : String(i);
+  };
+
+  // Everything the tooltip and outline show for the hovered token
+  const hovered = useMemo(() => {
+    const i = Number(hover?.token);
+    const segment = hover ? tokens?.segments?.[i] : undefined;
+    const first = segment?.tokens[0];
+    if (!segment || !first) return null;
+
+    const start = segmentStarts[i] ?? 0;
+    const newlines = [...segment.text]
+      .map((char, at) => (char === "\n" ? start + at : -1))
+      .filter((at) => at >= 0);
+
+    // The alternatives are for the segment's first token
+    const actual = logprobs?.[first.idx];
+    const alternatives = (top?.[first.idx] ?? []).map(([id, logprob]) => ({
+      id,
+      logprob,
+      text: tokenizer.data?.decode(id) ?? String(id),
+      actual: id === first.id,
+    }));
+    if (
+      alternatives.length > 0 &&
+      actual != null &&
+      !alternatives.some((alt) => alt.actual)
+    ) {
+      alternatives.push({
+        id: first.id,
+        logprob: actual,
+        text: tokenizer.data?.decode(first.id) ?? String(first.id),
+        actual: true,
+      });
+    }
+    return {
+      ids: segment.tokens.map((t) => t.id),
+      bits: surprisals?.[i] ?? null,
+      newlines,
+      alternatives,
+    };
+  }, [hover, tokens, segmentStarts, surprisals, logprobs, top, tokenizer.data]);
 
   return (
     <>
@@ -386,8 +459,13 @@ const Home: NextPage<
             columns === 2 && "md:grid-cols-2"
           )}
           onMouseOver={(e) => {
-            const el = (e.target as HTMLElement).closest("[data-token]");
-            const token = el?.getAttribute("data-token");
+            // A newline mark stands for the token that holds its "\n"
+            const mark = (e.target as HTMLElement).closest("[data-newline]");
+            const el =
+              mark ?? (e.target as HTMLElement).closest("[data-token]");
+            const token = mark
+              ? segmentAt(Number(mark.getAttribute("data-newline")))
+              : el?.getAttribute("data-token");
             // A token can be several adjacent spans: measure from the first
             let first = el;
             for (
@@ -404,10 +482,10 @@ const Home: NextPage<
             const box = e.currentTarget.getBoundingClientRect();
             setHover({
               token,
-              ids: el.getAttribute("data-ids") ?? el.textContent ?? "",
-              bits: el.getAttribute("data-bits"),
               left: rect.left - box.left,
               top: rect.top - box.top,
+              bottom: rect.bottom - box.top,
+              below: rect.top < 220,
             });
           }}
           onMouseLeave={() => setHover(null)}
@@ -425,21 +503,50 @@ const Home: NextPage<
               shadows: top and bottom on every piece, the sides only on the
               first and last */}
           {hover != null && !typing && (
-            <style>{tokenOutline(hover.token)}</style>
+            <style>{tokenOutline(hover.token, hovered?.newlines ?? [])}</style>
           )}
 
           {/* A separate element: positioning the token spans themselves would
               paint their backgrounds over the text caret */}
           {hover != null &&
+            hovered != null &&
             !typing &&
             (columns === 1 || highlight === "logprobs") && (
               <div
-                className="pointer-events-none absolute z-10 -mt-1 -translate-y-full whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white"
-                style={{ left: hover.left, top: hover.top }}
+                className={cn(
+                  "pointer-events-none absolute z-10 whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white",
+                  hover.below ? "mt-1" : "-mt-1 -translate-y-full"
+                )}
+                style={{
+                  left: hover.left,
+                  top: hover.below ? hover.bottom : hover.top,
+                }}
               >
-                {hover.ids}
-                {hover.bits != null &&
-                  ` · ${hover.bits} bits · p ${probability(hover.bits)}`}
+                {hovered.ids.join(", ")}
+                {hovered.bits != null &&
+                  ` · ${hovered.bits.toFixed(2)} bits · p ${percent(
+                    -hovered.bits * Math.LN2
+                  )}`}
+                {/* What the model expected here: its likeliest tokens, and
+                    the actual one if it is not among them */}
+                {hovered.alternatives.length > 0 && (
+                  <table className="mt-1 border-t border-slate-700">
+                    <tbody>
+                      {hovered.alternatives.map((alt) => (
+                        <tr
+                          key={alt.id}
+                          className={cn(!alt.actual && "text-slate-400")}
+                        >
+                          <td className="pr-3 text-right tabular-nums">
+                            {percent(alt.logprob)}
+                          </td>
+                          <td>{visible(alt.text)}</td>
+                          <td className="pl-3">{alt.actual && "←"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                )}
               </div>
             )}
 

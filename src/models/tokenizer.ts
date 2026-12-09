@@ -22,6 +22,8 @@ export interface Tokenizer {
   /** Special tokens this tokenizer encodes as a single token. */
   specialTokens: string[];
   tokenize(text: string): TokenizerResult;
+  /** The text of one token; "\ufffd" where its bytes are not whole characters */
+  decode(id: number): string;
   free?(): void;
 }
 
@@ -86,6 +88,10 @@ export class TiktokenTokenizer implements Tokenizer {
     };
   }
 
+  decode(id: number): string {
+    return new TextDecoder().decode(this.enc.decode_single_token_bytes(id));
+  }
+
   free(): void {
     this.enc.free();
   }
@@ -128,9 +134,18 @@ export class OpenSourceTokenizer implements Tokenizer {
     return {
       name: this.name,
       tokens,
-      segments: getHuggingfaceSegments(this.tokenizer, text, removeFirstToken),
+      segments: getHuggingfaceSegments(
+        this.tokenizer,
+        text,
+        removeFirstToken,
+        tokens
+      ),
       count: tokens.length,
     };
+  }
+
+  decode(id: number): string {
+    return this.tokenizer.decode([id], { skip_special_tokens: false });
   }
 }
 
