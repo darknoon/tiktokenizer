@@ -25,3 +25,29 @@
 .ProseMirror .placeholder {
   @apply italic text-slate-400 underline decoration-dotted;
 }
+
+/* Whitespace marks: drawn as backgrounds and generated content, so the text
+   itself is untouched */
+.ProseMirror .ws-space {
+  background-image: radial-gradient(
+    circle,
+    rgb(100 116 139 / 0.8) 1px,
+    transparent 1.5px
+  );
+}
+.ProseMirror .ws-tab {
+  background: linear-gradient(rgb(100 116 139 / 0.8), rgb(100 116 139 / 0.8))
+    center / calc(100% - 4px) 1px no-repeat;
+}
+.ProseMirror p.ws-newline::after {
+  content: "↵";
+  @apply select-none text-slate-400;
+}
+/* A blank line holds a <br>; put its mark before that, out of the flow */
+.ProseMirror p.ws-empty {
+  position: relative;
+}
+.ProseMirror p.ws-empty::after {
+  position: absolute;
+  top: 0;
+}

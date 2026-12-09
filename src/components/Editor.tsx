@@ -104,6 +104,57 @@ function tokenDecorations(
   return decorations;
 }
 
+/**
+ * Mark spaces, tabs and real newlines. A paragraph break after a block's end
+ * token is virtual (no "\n" in the text), so it gets no newline mark.
+ */
+function whitespaceDecorations(doc: Node): Decoration[] {
+  const lines = fragmentLines(doc.content);
+  const starts = lineStarts(lines);
+  const decorations: Decoration[] = [];
+
+  lines.forEach((line, i) => {
+    const { pos, offset } = starts[i]!;
+    for (let column = 0; column < line.length; column++) {
+      const char = line[column];
+      if (char !== " " && char !== "\t") continue;
+      decorations.push(
+        Decoration.inline(pos + column, pos + column + 1, {
+          class: char === " " ? "ws-space" : "ws-tab",
+        })
+      );
+    }
+    const next = starts[i + 1];
+    if (next && next.offset > offset + line.length) {
+      decorations.push(
+        Decoration.node(pos - 1, pos + line.length + 1, {
+          class: line.length > 0 ? "ws-newline" : "ws-newline ws-empty",
+        })
+      );
+    }
+  });
+  return decorations;
+}
+
+/** Whitespace marks, while `enabled.current` is on. */
+function whitespace(enabled: { current: boolean }) {
+  let cache: { doc: Node; set: DecorationSet } | undefined;
+  return new Plugin({
+    props: {
+      decorations({ doc }) {
+        if (!enabled.current) return null;
+        if (cache?.doc !== doc) {
+          cache = {
+            doc,
+            set: DecorationSet.create(doc, whitespaceDecorations(doc)),
+          };
+        }
+        return cache.set;
+      },
+    },
+  });
+}
+
 function highlight(specialTokens: { current: string[] }) {
   return new Plugin<DecorationSet>({
     key: tokenKey,
@@ -151,6 +202,8 @@ export function Editor(props: {
   values?: (number | null)[];
   /** Cycle a background colour per token (default). Off: plain text. */
   colors?: boolean;
+  /** Mark spaces, tabs and newlines */
+  whitespace?: boolean;
   specialTokens: string[];
 }) {
   const mount = useRef<HTMLDivElement>(null);
@@ -158,6 +211,9 @@ export function Editor(props: {
   const onChange = useRef(props.onChange);
   const specialTokens = useRef(props.specialTokens);
   const defaultValue = useRef(props.defaultValue);
+  // Read while rendering decorations; the dispatch below redraws on a change
+  const showWhitespace = useRef(props.whitespace ?? false);
+  showWhitespace.current = props.whitespace ?? false;
 
   useEffect(() => {
     onChange.current = props.onChange;
@@ -178,6 +234,7 @@ export function Editor(props: {
           }),
           keymap(baseKeymap),
           highlight(specialTokens),
+          whitespace(showWhitespace),
         ],
       }),
       attributes: {
@@ -209,7 +266,7 @@ export function Editor(props: {
       colors: props.colors ?? true,
     };
     view.dispatch(view.state.tr.setMeta(tokenKey, meta));
-  }, [props.segments, props.values, props.colors]);
+  }, [props.segments, props.values, props.colors, props.whitespace]);
 
   return (
     <div
