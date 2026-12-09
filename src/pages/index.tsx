@@ -29,7 +29,7 @@ import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/Popover";
 import { cn } from "~/utils/cn";
-import { perplexity, segmentSurprisals } from "~/utils/perplexity";
+import { keepPrefix, perplexity, segmentSurprisals } from "~/utils/perplexity";
 import { exampleText, examplesFor, formatOf } from "~/utils/examples";
 
 const DEFAULT_EXAMPLE = "Chat";
@@ -191,16 +191,33 @@ const Home: NextPage<
     scorable && settledIds === ids && scores.data?.length === ids.length
       ? scores.data
       : undefined;
+  // While an edit is being scored, the tokens before it keep their scores
+  const [lastScored, setLastScored] = useState<{
+    model: AllOptions;
+    ids: number[];
+    logprobs: (number | null)[];
+  }>();
+  useEffect(() => {
+    if (logprobs && ids) setLastScored({ model, ids, logprobs });
+  }, [logprobs, ids, model]);
+  const shownLogprobs = useMemo(
+    () =>
+      logprobs ??
+      (scorable && lastScored?.model === model
+        ? keepPrefix(lastScored.ids, lastScored.logprobs, ids)
+        : undefined),
+    [logprobs, scorable, lastScored, model, ids]
+  );
   const scoreError =
     scorable && settledIds === ids && scores.error instanceof Error
       ? scores.error.message
       : undefined;
   const surprisals = useMemo(
     () =>
-      logprobs && tokens?.segments
-        ? segmentSurprisals(tokens.segments, logprobs)
+      shownLogprobs && tokens?.segments
+        ? segmentSurprisals(tokens.segments, shownLogprobs)
         : undefined,
-    [logprobs, tokens]
+    [shownLogprobs, tokens]
   );
 
   return (
@@ -433,7 +450,8 @@ const Home: NextPage<
             onChange={setDraft}
             segments={tokens?.segments}
             values={surprisals}
-            colors={highlight !== "none"}
+            // In logprobs mode tokens are plain until their scores arrive
+            colors={highlight === "tokens"}
             whitespace={whitespace}
             specialTokens={tokenizer.data?.specialTokens ?? []}
           />

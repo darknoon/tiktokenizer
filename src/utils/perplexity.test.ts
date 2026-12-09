@@ -1,5 +1,10 @@
 import { describe, it, expect } from "vitest";
-import { perplexity, segmentSurprisals, surprisalColor } from "./perplexity";
+import {
+  keepPrefix,
+  perplexity,
+  segmentSurprisals,
+  surprisalColor,
+} from "./perplexity";
 
 const segment = (text: string, ...idxs: number[]) => ({
   text,
@@ -56,5 +61,36 @@ describe("surprisalColor", () => {
     expect(surprisalColor(10)).toBe("hsl(0 85% 80%)");
     expect(surprisalColor(40)).toBe(surprisalColor(10));
     expect(surprisalColor(-0.001)).toBe(surprisalColor(0));
+  });
+});
+
+describe("keepPrefix", () => {
+  const old = [null, -1, -2, -3];
+
+  it("keeps scores up to the first changed token", () => {
+    expect(keepPrefix([5, 6, 7, 8], old, [5, 6, 9, 8, 4])).toEqual([
+      null,
+      -1,
+      null,
+      null,
+      null,
+    ]);
+  });
+
+  it("keeps everything when tokens are only appended or removed at the end", () => {
+    expect(keepPrefix([5, 6, 7, 8], old, [5, 6, 7, 8, 9])).toEqual([
+      ...old,
+      null,
+    ]);
+    expect(keepPrefix([5, 6, 7, 8], old, [5, 6])).toEqual([null, -1]);
+  });
+
+  it("keeps nothing when the first token changes", () => {
+    expect(keepPrefix([5, 6, 7, 8], old, [1, 6, 7, 8])).toEqual([
+      null,
+      null,
+      null,
+      null,
+    ]);
   });
 });
