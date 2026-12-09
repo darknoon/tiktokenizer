@@ -4,23 +4,46 @@ import {
   type NextPage,
 } from "next";
 import Head from "next/head";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Columns, Github, RectangleVertical, Twitter } from "lucide-react";
 
 import BN from "bignumber.js";
 import { EncoderSelect } from "~/sections/EncoderSelect";
 import { TokenViewer } from "~/sections/TokenViewer";
-import { type AllOptions, isValidOption } from "~/models";
+import { type AllOptions, isValidOption, logprobModels } from "~/models";
 import { createTokenizer } from "~/models/tokenizer";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "~/components/Select";
 import { cn } from "~/utils/cn";
+import { perplexity, segmentSurprisals } from "~/utils/perplexity";
 
 const DEFAULT_TEXT =
   "<|im_start|>system<|im_sep|>You are a helpful assistant<|im_end|>" +
   "<|im_start|>user<|im_sep|>I like to eat pizza on Sundays<|im_end|>" +
   "<|im_start|>assistant<|im_sep|>";
+
+// The starting conversation for models whose chat format is not ChatML.
+// Inkling: as its chat template renders it, including the "Thinking effort"
+// system message the template always adds before the first user message.
+// The reply starts with a thinking block because the model expects one: when
+// scored without it, `<|content_text|>` after `<|message_model|>` cost 35 bits.
+const DEFAULT_TEXTS: Partial<Record<AllOptions, string>> = {
+  "thinkingmachines/Inkling-2-Mini":
+    "<|message_system|><|content_text|>You are a helpful assistant<|end_message|>" +
+    "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>" +
+    "<|message_user|><|content_text|>I like to eat pizza on Sundays<|end_message|>" +
+    "<|message_model|><|content_thinking|>The user shared a simple personal preference. A short, friendly reply with a follow-up question fits.<|end_message|>" +
+    "<|message_model|><|content_text|>Sunday pizza sounds like a great tradition. What do you usually order?<|end_message|>" +
+    "<|content_model_end_sampling|>",
+};
 
 // Price per prompt token
 const PRICING: Record<string, BN> = {
@@ -30,6 +53,41 @@ const PRICING: Record<string, BN> = {
   "gpt-3.5-turbo": BN("0.0010").div(1000),
   "gpt-3.5-instruct": BN("0.0015").div(1000),
 };
+
+// "Inkling 2 Mini": the models whose tokens can be scored for perplexity
+const LOGPROB_MODEL_NAMES = Object.keys(logprobModels)
+  .map((model) => model.replace(/^.*\//, "").replace(/-/g, " "))
+  .join(", ");
+
+async function fetchLogprobs(model: string, tokens: number[]) {
+  const res = await fetch("/api/logprobs", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ model, tokens }),
+  });
+  const body = (await res.json().catch(() => ({}))) as {
+    logprobs?: (number | null)[];
+    error?: string;
+  };
+  if (!res.ok || !body.logprobs) {
+    throw new Error(body.error ?? `Request failed (${res.status})`);
+  }
+  return body.logprobs;
+}
+
+/** Surprisal in bits → the probability it stands for, e.g. "12.3%" */
+const probability = (bits: string) =>
+  `${(2 ** -Number(bits) * 100).toFixed(1)}%`;
+
+/** `value`, once it has stopped changing for `ms`. */
+function useDebounced<T>(value: T, ms: number): T {
+  const [settled, setSettled] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setSettled(value), ms);
+    return () => clearTimeout(timer);
+  }, [value, ms]);
+  return settled;
+}
 
 function useQueryParamsState() {
   const router = useRouter();
@@ -51,11 +109,12 @@ function useQueryParamsState() {
 const Home: NextPage<
   InferGetServerSidePropsType<typeof getServerSideProps>
 > = () => {
-  const [text, setText] = useState(DEFAULT_TEXT);
   // Hovered token: its segment index, id(s), and where it sits in the wrapper
   const [hover, setHover] = useState<{
     token: string;
     ids: string;
+    /** Surprisal, when the token is shaded by perplexity */
+    bits: string | null;
     left: number;
     top: number;
   } | null>(null);
@@ -65,6 +124,14 @@ const Home: NextPage<
   const [typing, setTyping] = useState(false);
   const mouse = useRef({ x: 0, y: 0 });
   const [model, setModel] = useQueryParamsState();
+
+  // Until the user edits, the editor shows the selected model's own starting
+  // conversation; after the first edit, switching models keeps their text.
+  const [draft, setDraft] = useState<string | null>(null);
+  const [seedModel, setSeedModel] = useState(model);
+  if (draft === null && seedModel !== model) setSeedModel(model);
+  const seed = DEFAULT_TEXTS[seedModel] ?? DEFAULT_TEXT;
+  const text = draft ?? seed;
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -78,6 +145,43 @@ const Home: NextPage<
     tokens?.segments?.reduce((sum, s) => sum + s.tokens.length, 0) ?? 0;
   const pricing = PRICING[model];
 
+  // What the token backgrounds show. "none" still styles special tokens and
+  // draws message cards. "logprobs" shades each token by how surprising it is
+  // to the model itself, and needs a model that can be scored.
+  const canScore = logprobModels[model] != null;
+  const [highlightChoice, setHighlight] = useState<
+    "none" | "tokens" | "logprobs"
+  >("tokens");
+  const highlight =
+    highlightChoice === "logprobs" && !canScore ? "tokens" : highlightChoice;
+  const ids = tokens?.tokens;
+  const settledIds = useDebounced(ids, 600);
+  // Only ever ask about, and show scores for, exactly the current tokens
+  const scorable = highlight === "logprobs" && ids != null && ids.length >= 2;
+  const scores = useQuery({
+    queryKey: ["logprobs", model, settledIds],
+    queryFn: () => fetchLogprobs(model, settledIds ?? []),
+    enabled: scorable && settledIds === ids,
+    retry: false,
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+  });
+  const logprobs =
+    scorable && settledIds === ids && scores.data?.length === ids.length
+      ? scores.data
+      : undefined;
+  const scoreError =
+    scorable && settledIds === ids && scores.error instanceof Error
+      ? scores.error.message
+      : undefined;
+  const surprisals = useMemo(
+    () =>
+      logprobs && tokens?.segments
+        ? segmentSurprisals(tokens.segments, logprobs)
+        : undefined,
+    [logprobs, tokens]
+  );
+
   return (
     <>
       <Head>
@@ -90,23 +194,72 @@ const Home: NextPage<
           columns === 1 ? "max-w-[900px]" : "max-w-[1400px]"
         )}
       >
-        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
-          <h1 className="text-2xl font-bold">Tiktokenizer</h1>
+        {/* Always one line: when space runs out the model name truncates and
+            the price and score status drop out */}
+        <div className="flex items-center justify-between gap-4 whitespace-nowrap text-sm">
+          <h1 className="shrink-0 font-semibold">Tiktokenizer</h1>
 
-          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
-            <p className="flex items-baseline gap-1.5">
-              <span className="text-2xl font-semibold tabular-nums">
-                {tokenCount}
-              </span>
-              <span className="text-sm text-slate-500">tokens</span>
+          <div className="flex min-w-0 items-center gap-4">
+            <p className="flex shrink-0 items-baseline gap-1">
+              <span className="font-semibold tabular-nums">{tokenCount}</span>
+              <span className="text-slate-500">tokens</span>
               {pricing != null && (
-                <span className="text-sm tabular-nums text-slate-400">
+                <span className="hidden tabular-nums text-slate-400 md:inline">
                   · ${pricing.multipliedBy(tokenCount).toFixed()}
                 </span>
               )}
+              {logprobs != null ? (
+                <span className="hidden tabular-nums text-slate-500 sm:inline">
+                  · ppl {perplexity(logprobs)?.toFixed(1) ?? "–"}
+                </span>
+              ) : scoreError != null ? (
+                <span
+                  className="hidden text-red-600 sm:inline"
+                  title={scoreError}
+                >
+                  · logprobs failed
+                </span>
+              ) : (
+                scorable && (
+                  <span className="hidden text-slate-500 sm:inline">
+                    · scoring…
+                  </span>
+                )
+              )}
             </p>
 
-            <div className="flex rounded-md border p-0.5">
+            <Select
+              value={highlight}
+              onValueChange={(v) => setHighlight(v as typeof highlight)}
+            >
+              <SelectTrigger
+                aria-label="Highlight"
+                title={
+                  canScore
+                    ? undefined
+                    : `Logprobs are only for: ${LOGPROB_MODEL_NAMES}`
+                }
+                className="h-9 w-auto shrink-0 gap-2 border-slate-200"
+              >
+                <span className="hidden text-slate-500 sm:inline">
+                  Highlight
+                </span>
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="none">None</SelectItem>
+                <SelectItem value="tokens">Tokens</SelectItem>
+                <SelectItem
+                  value="logprobs"
+                  disabled={!canScore}
+                  title={`Only for: ${LOGPROB_MODEL_NAMES}`}
+                >
+                  Logprobs
+                </SelectItem>
+              </SelectContent>
+            </Select>
+
+            <div className="flex h-9 shrink-0 items-center rounded-md border border-slate-200 p-0.5">
               {([1, 2] as const).map((n) => (
                 <button
                   key={n}
@@ -119,7 +272,7 @@ const Home: NextPage<
                   aria-pressed={columns === n}
                   onClick={() => setColumns(n)}
                   className={cn(
-                    "rounded p-1.5 text-slate-400 hover:text-slate-700",
+                    "flex h-full items-center rounded px-2 text-slate-400 hover:text-slate-700",
                     columns === n && "bg-slate-200 text-slate-900"
                   )}
                 >
@@ -143,7 +296,7 @@ const Home: NextPage<
         {/* Hovering a token outlines it in both the editor and the id list */}
         <div
           className={cn(
-            "relative grid items-start gap-4",
+            "relative grid flex-1 gap-4",
             columns === 2 && "md:grid-cols-2"
           )}
           onMouseOver={(e) => {
@@ -157,6 +310,7 @@ const Home: NextPage<
             setHover({
               token,
               ids: el.getAttribute("data-ids") ?? el.textContent ?? "",
+              bits: el.getAttribute("data-bits"),
               left: rect.left - box.left,
               top: rect.top - box.top,
             });
@@ -177,19 +331,27 @@ const Home: NextPage<
 
           {/* A separate element: positioning the token spans themselves would
               paint their backgrounds over the text caret */}
-          {hover != null && !typing && columns === 1 && (
-            <div
-              className="pointer-events-none absolute z-10 -mt-1 -translate-y-full whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white"
-              style={{ left: hover.left, top: hover.top }}
-            >
-              {hover.ids}
-            </div>
-          )}
+          {hover != null &&
+            !typing &&
+            (columns === 1 || highlight === "logprobs") && (
+              <div
+                className="pointer-events-none absolute z-10 -mt-1 -translate-y-full whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white"
+                style={{ left: hover.left, top: hover.top }}
+              >
+                {hover.ids}
+                {hover.bits != null &&
+                  ` · ${hover.bits} bits · p ${probability(hover.bits)}`}
+              </div>
+            )}
 
           <Editor
-            defaultValue={DEFAULT_TEXT}
-            onChange={setText}
+            // Remounts only to load another model's starting text
+            key={seed}
+            defaultValue={seed}
+            onChange={setDraft}
             segments={tokens?.segments}
+            values={surprisals}
+            colors={highlight !== "none"}
             specialTokens={tokenizer.data?.specialTokens ?? []}
           />
 

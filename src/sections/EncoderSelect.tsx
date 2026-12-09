@@ -38,16 +38,16 @@ export function EncoderSelect(props: {
   };
 
   return (
-    <div>
+    <div className="min-w-0">
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
             variant="outline"
             role="combobox"
-            className="w-[300px] justify-between"
+            className="h-9 w-[300px] max-w-full justify-between"
           >
-            <span className="flex items-center gap-2">
-              <span>{value}</span>
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="truncate">{value}</span>
               {props.isLoading && (
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-700 border-b-transparent" />
               )}

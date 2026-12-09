@@ -19,11 +19,16 @@ import {
   textToDoc,
   textToFragment,
 } from "~/utils/editorText";
+import { surprisalColor } from "~/utils/perplexity";
 import type { Segment } from "~/utils/segments";
 
 export { docToText, textToDoc, textToFragment };
 
-type TokenMeta = { segments: Segment[] | undefined };
+type TokenMeta = {
+  segments: Segment[] | undefined;
+  values: (number | null)[] | undefined;
+  colors: boolean;
+};
 
 const tokenKey = new PluginKey<DecorationSet>("tokens");
 
@@ -52,15 +57,21 @@ function messageDecorations(doc: Node): Decoration[] {
   return decorations;
 }
 
-/** Colour each token. Skipped when the segments are for a different text. */
+/**
+ * Colour each token: cycling colours, or shaded by `values` (surprisal in
+ * bits, one per segment). Skipped when the segments are for a different text.
+ */
 function tokenDecorations(
   doc: Node,
   segments: Segment[],
-  specialTokens: string[]
+  specialTokens: string[],
+  values?: (number | null)[],
+  colors = true
 ): Decoration[] {
   const length = segments.reduce((sum, s) => sum + s.text.length, 0);
   if (length !== docToText(doc).length) return [];
 
+  const scored = values?.length === segments.length ? values : undefined;
   const starts = lineStarts(fragmentLines(doc.content));
   const decorations: Decoration[] = [];
   let offset = 0;
@@ -68,18 +79,23 @@ function tokenDecorations(
   segments.forEach((segment, i) => {
     const end = offset + segment.text.length;
     if (end > offset) {
-      const color = COLORS[i % COLORS.length]!;
+      const classes = scored || !colors ? [] : [COLORS[i % COLORS.length]!];
+      if (specialTokens.includes(segment.text)) classes.push("special-token");
+      const attrs: Record<string, string> = {
+        "data-token": String(i),
+        "data-ids": segment.tokens.map((t) => t.id).join(", "),
+      };
+      if (classes.length > 0) attrs.class = classes.join(" ");
+      const bits = scored?.[i];
+      if (bits != null) {
+        attrs.style = `background-color: ${surprisalColor(bits)}`;
+        attrs["data-bits"] = bits.toFixed(2);
+      }
       decorations.push(
         Decoration.inline(
           offsetToPos(starts, offset),
           offsetToPos(starts, end),
-          {
-            class: specialTokens.includes(segment.text)
-              ? `${color} special-token`
-              : color,
-            "data-token": String(i),
-            "data-ids": segment.tokens.map((t) => t.id).join(", "),
-          }
+          attrs
         )
       );
     }
@@ -101,7 +117,9 @@ function highlight(specialTokens: { current: string[] }) {
             ...tokenDecorations(
               tr.doc,
               meta.segments ?? [],
-              specialTokens.current
+              specialTokens.current,
+              meta.values,
+              meta.colors
             ),
           ]);
         }
@@ -129,6 +147,10 @@ export function Editor(props: {
   defaultValue: string;
   onChange: (text: string) => void;
   segments: Segment[] | undefined;
+  /** Surprisal in bits per segment; shades the tokens instead of colouring */
+  values?: (number | null)[];
+  /** Cycle a background colour per token (default). Off: plain text. */
+  colors?: boolean;
   specialTokens: string[];
 }) {
   const mount = useRef<HTMLDivElement>(null);
@@ -160,9 +182,12 @@ export function Editor(props: {
       }),
       attributes: {
         class:
-          "min-h-[256px] whitespace-pre-wrap break-words p-2 font-mono text-sm leading-6 outline-none",
+          "flex-1 whitespace-pre-wrap break-words p-2 font-mono text-sm leading-6 outline-none",
       },
       // The default parser collapses blank lines
+      // Full-page editor: the page scrolls, and the caret keeps clear of the edges
+      scrollThreshold: 48,
+      scrollMargin: 48,
       clipboardTextParser: (text) => new Slice(textToFragment(text), 1, 1),
       clipboardTextSerializer: (slice) => fragmentToText(slice.content),
       dispatchTransaction(tr) {
@@ -178,14 +203,19 @@ export function Editor(props: {
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
-    const meta: TokenMeta = { segments: props.segments };
+    const meta: TokenMeta = {
+      segments: props.segments,
+      values: props.values,
+      colors: props.colors ?? true,
+    };
     view.dispatch(view.state.tr.setMeta(tokenKey, meta));
-  }, [props.segments]);
+  }, [props.segments, props.values, props.colors]);
 
   return (
     <div
       ref={mount}
-      className="relative rounded-md border shadow-sm focus-within:ring-2 focus-within:ring-slate-300"
+      // The editable element itself fills the box, so a click anywhere lands in it
+      className="relative flex min-h-[256px] flex-col rounded-md border shadow-sm focus-within:ring-2 focus-within:ring-slate-300"
     />
   );
 }
