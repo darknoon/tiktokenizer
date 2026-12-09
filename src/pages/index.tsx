@@ -133,22 +133,44 @@ function useStoredState<T>(key: string, initial: T) {
 
 const TEXT_KEY = "tiktokenizer:text";
 
-function useQueryParamsState() {
+/**
+ * A setting kept in the URL, so a reload or a shared link keeps it. Left out
+ * of the URL while it has its default value.
+ */
+function useUrlSetting<T extends string>(
+  name: string,
+  fallback: T,
+  valid: (value: unknown) => value is T
+) {
   const router = useRouter();
-
-  const params = useMemo((): AllOptions => {
-    return isValidOption(router.query?.model) ? router.query.model : "gpt-4o";
-  }, [router.query]);
-
-  const setParams = (model: AllOptions) => {
-    router.push({
-      pathname: router.pathname,
-      query: { model },
+  const raw = router.query[name];
+  const value = valid(raw) ? raw : fallback;
+  const setValue = (next: T) => {
+    const query = { ...router.query };
+    if (next === fallback) delete query[name];
+    else query[name] = next;
+    void router.replace({ pathname: router.pathname, query }, undefined, {
+      shallow: true,
     });
   };
-
-  return [params, setParams] as const;
+  return [value, setValue] as const;
 }
+
+const oneOf =
+  <T extends string>(...values: T[]) =>
+  (value: unknown): value is T =>
+    values.includes(value as T);
+
+/** An on/off setting in the URL, as 1 or 0 */
+function useUrlFlag(name: string, fallback: boolean) {
+  const [value, setValue] = useUrlSetting(
+    name,
+    fallback ? "1" : "0",
+    oneOf("0", "1")
+  );
+  return [value === "1", (on: boolean) => setValue(on ? "1" : "0")] as const;
+}
+
 function tokenOutline(token: string, newlines: number[]) {
   const piece = `[data-token="${token}"]`;
   const marks = newlines.map((at) => `[data-newline="${at}"]`).join(",");
@@ -187,19 +209,25 @@ const Home: NextPage<
     below: boolean;
   } | null>(null);
   // 1: token ids appear on hover. 2: ids are listed beside the editor.
-  const [columns, setColumns] = useStoredState<1 | 2>(
-    "tiktokenizer:columns",
-    1
+  const [columnSetting, setColumnSetting] = useUrlSetting(
+    "columns",
+    "1",
+    oneOf("1", "2")
   );
+  const columns = columnSetting === "2" ? 2 : 1;
+  const setColumns = (n: 1 | 2) => setColumnSetting(n === 2 ? "2" : "1");
   // Hover feedback is off while typing, until the mouse really moves again
   const [typing, setTyping] = useState(false);
   const mouse = useRef({ x: 0, y: 0 });
-  const [model, setModel] = useQueryParamsState();
+  const [model, setModel] = useUrlSetting("model", "gpt-4o", isValidOption);
 
   // The editor shows an example, written in the selected model's chat format.
   // Until the user edits it, switching models reloads it in the new format;
   // after the first edit, switching models keeps their text.
-  const [example, setExample] = useState({ name: DEFAULT_EXAMPLE, loads: 0 });
+  const [example, setExample] = useStoredState("tiktokenizer:example", {
+    name: DEFAULT_EXAMPLE,
+    loads: 0,
+  });
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [seedModel, setSeedModel] = useState(model);
@@ -221,23 +249,17 @@ const Home: NextPage<
       setExample((e) => ({ ...e, loads: e.loads + 1 })); // remount the editor
     }
     setDraftLoaded(true);
-  }, []);
+  }, [setExample]);
   useEffect(() => {
     if (!draftLoaded) return;
     if (draft == null) localStorage.removeItem(TEXT_KEY);
     else localStorage.setItem(TEXT_KEY, draft);
   }, [draft, draftLoaded]);
 
-  const [whitespace, setWhitespace] = useStoredState(
-    "tiktokenizer:whitespace",
-    true
-  );
+  const [whitespace, setWhitespace] = useUrlFlag("whitespace", true);
   // Logprobs mode: leave tokens SFT does not train on unshaded, and out of
   // the perplexity
-  const [trainedOnly, setTrainedOnly] = useStoredState(
-    "tiktokenizer:trainedOnly",
-    true
-  );
+  const [trainedOnly, setTrainedOnly] = useUrlFlag("trainedOnly", true);
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -256,9 +278,11 @@ const Home: NextPage<
   // to the model itself, and needs a model that can be scored. "roles"
   // colours each token by the role of its message.
   const canScore = logprobModels[model] != null;
-  const [highlightChoice, setHighlight] = useStoredState<
-    "none" | "tokens" | "roles" | "logprobs"
-  >("tiktokenizer:highlight", "tokens");
+  const [highlightChoice, setHighlight] = useUrlSetting(
+    "view",
+    "tokens",
+    oneOf("none", "tokens", "roles", "logprobs")
+  );
   const highlight =
     highlightChoice === "logprobs" && !canScore ? "tokens" : highlightChoice;
   const ids = tokens?.tokens;
@@ -533,7 +557,7 @@ const Home: NextPage<
                   role="menuitemcheckbox"
                   aria-checked={whitespace}
                   className={MENU_ITEM}
-                  onClick={() => setWhitespace((v) => !v)}
+                  onClick={() => setWhitespace(!whitespace)}
                 >
                   <Check size={14} className={cn(!whitespace && "invisible")} />
                   Show whitespace
@@ -544,7 +568,7 @@ const Home: NextPage<
                     role="menuitemcheckbox"
                     aria-checked={trainedOnly}
                     className={MENU_ITEM}
-                    onClick={() => setTrainedOnly((v) => !v)}
+                    onClick={() => setTrainedOnly(!trainedOnly)}
                   >
                     <Check
                       size={14}
