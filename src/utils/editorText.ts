@@ -22,8 +22,17 @@ export const schema = new Schema({
 
 /** Special tokens that open and close a message block. */
 export const BLOCKS = [
-  { start: "<|im_start|>", end: "<|im_end|>" },
-  { start: "<|start_header_id|>", end: "<|eot_id|>" },
+  { starts: ["<|im_start|>"], end: "<|im_end|>" },
+  { starts: ["<|start_header_id|>"], end: "<|eot_id|>" },
+  {
+    starts: [
+      "<|message_user|>",
+      "<|message_model|>",
+      "<|message_system|>",
+      "<|message_tool|>",
+    ],
+    end: "<|end_message|>",
+  },
 ];
 
 const endsBlock = (line: string) => BLOCKS.some((b) => line.endsWith(b.end));
@@ -108,14 +117,16 @@ export function messageRanges(lines: string[]) {
 
   lines.forEach((line, i) => {
     let searchFrom = 0;
-    const start = BLOCKS.map((b) => ({ at: line.indexOf(b.start), b }))
+    const start = BLOCKS.flatMap((b) =>
+      b.starts.map((token) => ({ at: line.indexOf(token), token, end: b.end }))
+    )
       .filter(({ at }) => at >= 0)
       .sort((a, b) => a.at - b.at)[0];
 
     if (start) {
       if (open) ranges.push({ first: open.first, last: i - 1 });
-      open = { first: i, end: start.b.end };
-      searchFrom = start.at + start.b.start.length;
+      open = { first: i, end: start.end };
+      searchFrom = start.at + start.token.length;
     }
     if (open && line.indexOf(open.end, searchFrom) >= 0) {
       ranges.push({ first: open.first, last: i });

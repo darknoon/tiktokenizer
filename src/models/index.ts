@@ -77,6 +77,7 @@ export const openSourceModels = z.enum([
   // "mistralai/Mistral-7B-v0.1",
   "tiiuae/falcon-7b",
   "01-ai/Yi-6B",
+  "thinkingmachines/Inkling-2-Mini",
 ]);
 
 export function tempLlama3HackGetRevision(model: AllModels): string {

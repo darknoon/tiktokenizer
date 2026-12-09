@@ -15,6 +15,12 @@ const TEMPLATES: Record<string, string> = {
   "<|im_start|>": "<|im_start|>{role}<|im_sep|>{content}<|im_end|>",
   "<|start_header_id|>":
     "<|start_header_id|>{role}<|end_header_id|>\n\n{content}<|eot_id|>",
+  ...Object.fromEntries(
+    ["user", "model", "system", "tool"].map((role) => [
+      `<|message_${role}|>`,
+      `<|message_${role}|><|content_text|>{content}<|end_message|>`,
+    ])
+  ),
 };
 
 const MAX_ITEMS = 8;

@@ -30,6 +30,7 @@ describe("text <-> doc", () => {
       "<|im_end|><|im_end|>\n<|eot_id|>x",
       "<|im_start|>a<|im_sep|>b<|im_end|><|im_start|>c<|im_sep|>d<|im_end|>",
       "<|start_header_id|>user<|end_header_id|>\n\nhi<|eot_id|><|start_header_id|>",
+      "<|message_user|><|content_text|>Hi<|end_message|><|message_model|><|content_text|>Yo<|end_message|><|content_model_end_sampling|>",
     ];
     for (const text of fixtures) {
       expect(docToText(textToDoc(text))).toEqual(text);
@@ -138,6 +139,42 @@ describe("messageRanges", () => {
       { first: 0, last: 1 },
       { first: 2, last: 2 },
     ]);
+  });
+
+  describe("role-token messages", () => {
+    const user = "<|message_user|><|content_text|>Hello<|end_message|>";
+    const model = "<|message_model|><|content_text|>Hi\nthere<|end_message|>";
+
+    it("finds a single message", () => {
+      expect(ranges(user)).toEqual([{ first: 0, last: 0 }]);
+      expect(
+        ranges("<|message_tool|><|content_text|>1<|end_message|>")
+      ).toEqual([{ first: 0, last: 0 }]);
+    });
+
+    it("finds two adjacent messages, split by a virtual break", () => {
+      expect(splitLines(user + model)).toEqual([user, ...model.split("\n")]);
+      expect(joinLines(splitLines(user + model))).toEqual(user + model);
+      expect(ranges(user + model)).toEqual([
+        { first: 0, last: 0 },
+        { first: 1, last: 2 },
+      ]);
+    });
+
+    it("leaves the end-of-sampling token outside the assistant message", () => {
+      const text = user + model + "<|content_model_end_sampling|>";
+      expect(splitLines(text).at(-1)).toEqual("<|content_model_end_sampling|>");
+      expect(ranges(text)).toEqual([
+        { first: 0, last: 0 },
+        { first: 1, last: 2 },
+      ]);
+      // ...and the next message starts on that same line
+      expect(ranges(text + user)).toEqual([
+        { first: 0, last: 0 },
+        { first: 1, last: 2 },
+        { first: 3, last: 3 },
+      ]);
+    });
   });
 
   it("ignores text outside messages", () => {
