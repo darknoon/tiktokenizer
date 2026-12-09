@@ -161,14 +161,17 @@ describe("messageRanges", () => {
       ]);
     });
 
-    it("leaves the end-of-sampling token outside the assistant message", () => {
-      const text = user + model + "<|content_model_end_sampling|>";
-      expect(splitLines(text).at(-1)).toEqual("<|content_model_end_sampling|>");
+    it("keeps the end-of-sampling token with the assistant message", () => {
+      const end = "<|content_model_end_sampling|>";
+      const text = user + model + end;
+      expect(splitLines(text).at(-1)).toEqual(model.split("\n").at(-1) + end);
+      expect(joinLines(splitLines(text + user))).toEqual(text + user);
       expect(ranges(text)).toEqual([
         { first: 0, last: 0 },
         { first: 1, last: 2 },
       ]);
-      // ...and the next message starts on that same line
+      // ...and the next message starts on its own line
+      expect(splitLines(text + user).at(-1)).toEqual(user);
       expect(ranges(text + user)).toEqual([
         { first: 0, last: 0 },
         { first: 1, last: 2 },

@@ -20,8 +20,12 @@ export const schema = new Schema({
   },
 });
 
-/** Special tokens that open and close a message block. */
-export const BLOCKS = [
+/**
+ * Special tokens that open and close a message block. A `suffix` token right
+ * after the end token stays with that message: Inkling closes the assistant's
+ * turn with one after its last part.
+ */
+export const BLOCKS: { starts: string[]; end: string; suffix?: string }[] = [
   { starts: ["<|im_start|>"], end: "<|im_end|>" },
   { starts: ["<|start_header_id|>"], end: "<|eot_id|>" },
   {
@@ -32,10 +36,16 @@ export const BLOCKS = [
       "<|message_tool|>",
     ],
     end: "<|end_message|>",
+    suffix: "<|content_model_end_sampling|>",
   },
 ];
 
-const endsBlock = (line: string) => BLOCKS.some((b) => line.endsWith(b.end));
+const endsBlock = (line: string) =>
+  BLOCKS.some(
+    (b) =>
+      line.endsWith(b.end) ||
+      (b.suffix != null && line.endsWith(b.end + b.suffix))
+  );
 
 /** What a paragraph break after `line` contributes to the text. */
 const separatorAfter = (line: string) => (endsBlock(line) ? "" : "\n");
@@ -57,12 +67,18 @@ export function splitLines(text: string): string[] {
     // break after the END token itself is virtual.
     if (prev !== undefined && endsBlock(prev)) lines.push("");
 
-    // Break after every END token that is followed by more text.
+    // Break after every END token (and its suffix) that is followed by more
+    // text.
     let rest = raw;
     for (;;) {
       const cut = BLOCKS.map((b) => ({ at: rest.indexOf(b.end), b }))
         .filter(({ at }) => at >= 0)
-        .map(({ at, b }) => at + b.end.length)
+        .map(({ at, b }) => {
+          const cut = at + b.end.length;
+          return b.suffix != null && rest.startsWith(b.suffix, cut)
+            ? cut + b.suffix.length
+            : cut;
+        })
         .sort((a, b) => a - b)[0];
       if (cut === undefined || cut === rest.length) break;
       lines.push(rest.slice(0, cut));
