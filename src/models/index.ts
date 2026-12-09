@@ -130,6 +130,27 @@ export const logprobModels: Partial<Record<AllOptions, string>> = {
     "thinkingmachines/Inkling-2-Mini:peft:65536:free",
 };
 
+// Display names; anything not listed (encodings, legacy OpenAI models) is
+// shown by its id
+const NAMES: Partial<Record<AllOptions, string>> = {
+  "gpt-4o": "GPT-4o",
+  "gpt-3.5-turbo": "GPT-3.5 Turbo",
+  "gpt-4": "GPT-4",
+  "gpt-4-32k": "GPT-4 32k",
+  "gpt-4-1106-preview": "GPT-4 Turbo (1106 preview)",
+  "codellama/CodeLlama-7b-hf": "CodeLlama 7B",
+  "codellama/CodeLlama-70b-hf": "CodeLlama 70B",
+  "meta-llama/Meta-Llama-3-8B": "Llama 3 8B",
+  "meta-llama/Meta-Llama-3-70B": "Llama 3 70B",
+  "microsoft/phi-2": "Phi-2",
+  "google/gemma-7b": "Gemma 7B",
+  "tiiuae/falcon-7b": "Falcon 7B",
+  "01-ai/Yi-6B": "Yi 6B",
+  "thinkingmachines/Inkling-2-Mini": "Inkling 2 Mini",
+};
+
+export const modelName = (model: AllOptions): string => NAMES[model] ?? model;
+
 export function isChatModel(
   model: AllOptions
 ): model is z.infer<typeof chatModels> {

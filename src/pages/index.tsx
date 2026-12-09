@@ -10,7 +10,12 @@ import { Columns, Github, RectangleVertical, Twitter } from "lucide-react";
 import BN from "bignumber.js";
 import { EncoderSelect } from "~/sections/EncoderSelect";
 import { TokenViewer } from "~/sections/TokenViewer";
-import { type AllOptions, isValidOption, logprobModels } from "~/models";
+import {
+  type AllOptions,
+  isValidOption,
+  logprobModels,
+  modelName,
+} from "~/models";
 import { createTokenizer } from "~/models/tokenizer";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
@@ -54,9 +59,9 @@ const PRICING: Record<string, BN> = {
   "gpt-3.5-instruct": BN("0.0015").div(1000),
 };
 
-// "Inkling 2 Mini": the models whose tokens can be scored for perplexity
-const LOGPROB_MODEL_NAMES = Object.keys(logprobModels)
-  .map((model) => model.replace(/^.*\//, "").replace(/-/g, " "))
+// The models whose tokens can be scored for perplexity
+const LOGPROB_MODEL_NAMES = (Object.keys(logprobModels) as AllOptions[])
+  .map(modelName)
   .join(", ");
 
 async function fetchLogprobs(model: string, tokens: number[]) {

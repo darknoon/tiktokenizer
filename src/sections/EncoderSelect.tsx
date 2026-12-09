@@ -1,4 +1,4 @@
-import { ChevronsUpDown } from "lucide-react";
+import { ChevronDown } from "lucide-react";
 import { useState } from "react";
 import { Button } from "~/components/Button";
 import {
@@ -15,6 +15,7 @@ import {
   POPULAR,
   allOptions,
   isValidOption,
+  modelName,
   oaiEncodings,
   oaiModels,
   openSourceModels,
@@ -42,17 +43,17 @@ export function EncoderSelect(props: {
       <Popover open={open} onOpenChange={setOpen}>
         <PopoverTrigger asChild>
           <Button
-            variant="outline"
+            variant="ghost"
             role="combobox"
-            className="h-9 w-[300px] max-w-full justify-between"
+            className="h-8 max-w-full justify-between gap-1 px-2 font-normal"
           >
             <span className="flex min-w-0 items-center gap-2">
-              <span className="truncate">{value}</span>
+              <span className="truncate">{modelName(value)}</span>
               {props.isLoading && (
                 <span className="h-4 w-4 animate-spin rounded-full border-2 border-gray-700 border-b-transparent" />
               )}
             </span>
-            <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+            <ChevronDown size={14} className="shrink-0 opacity-50" />
           </Button>
         </PopoverTrigger>
         <PopoverContent className="max-h-[70vh] overflow-auto p-0 pb-2">
@@ -63,10 +64,11 @@ export function EncoderSelect(props: {
               {POPULAR.map((value) => (
                 <CommandItem
                   key={value}
-                  value={value}
+                  // Search matches the name and the id
+                  value={`${modelName(value)} ${value}`}
                   onSelect={onSelect(value)}
                 >
-                  {value}
+                  {modelName(value)}
                 </CommandItem>
               ))}
             </CommandGroup>
@@ -79,10 +81,11 @@ export function EncoderSelect(props: {
                 .map((value) => (
                   <CommandItem
                     key={value}
-                    value={value}
+                    // Search matches the name and the id
+                    value={`${modelName(value)} ${value}`}
                     onSelect={onSelect(value)}
                   >
-                    {value}
+                    {modelName(value)}
                   </CommandItem>
                 ))}
             </CommandGroup>
@@ -95,10 +98,11 @@ export function EncoderSelect(props: {
                 .map((value) => (
                   <CommandItem
                     key={value}
-                    value={value}
+                    // Search matches the name and the id
+                    value={`${modelName(value)} ${value}`}
                     onSelect={onSelect(value)}
                   >
-                    {value}
+                    {modelName(value)}
                   </CommandItem>
                 ))}
             </CommandGroup>
@@ -111,10 +115,11 @@ export function EncoderSelect(props: {
                 .map((value) => (
                   <CommandItem
                     key={value}
-                    value={value}
+                    // Search matches the name and the id
+                    value={`${modelName(value)} ${value}`}
                     onSelect={onSelect(value)}
                   >
-                    {value}
+                    {modelName(value)}
                   </CommandItem>
                 ))}
             </CommandGroup>
