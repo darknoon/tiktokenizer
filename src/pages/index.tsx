@@ -98,6 +98,24 @@ function useQueryParamsState() {
 
   return [params, setParams] as const;
 }
+function tokenOutline(token: string) {
+  const piece = `[data-token="${token}"]`;
+  const line = "rgb(15 23 42)";
+  return `
+    ${piece} {
+      --left: 0px;
+      --right: 0px;
+      border-radius: 2px;
+      box-shadow: inset 0 2px ${line}, inset 0 -2px ${line},
+        inset var(--left) 0 ${line}, inset calc(-1 * var(--right)) 0 ${line};
+    }
+    ${piece}:first-child, :not(${piece}) + ${piece} { --left: 2px; }
+    ${piece}:not(:has(+ ${piece})) { --right: 2px; }
+    ${piece}:has(+ ${piece}) { border-top-right-radius: 0; border-bottom-right-radius: 0; }
+    ${piece} + ${piece} { border-top-left-radius: 0; border-bottom-left-radius: 0; }
+  `;
+}
+
 const MENU_ITEM =
   "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
 
@@ -353,7 +371,16 @@ const Home: NextPage<
           onMouseOver={(e) => {
             const el = (e.target as HTMLElement).closest("[data-token]");
             const token = el?.getAttribute("data-token");
-            const rect = el?.getClientRects()[0];
+            // A token can be several adjacent spans: measure from the first
+            let first = el;
+            for (
+              let prev = el?.previousElementSibling;
+              token != null && prev?.getAttribute("data-token") === token;
+              prev = prev.previousElementSibling
+            ) {
+              first = prev;
+            }
+            const rect = first?.getClientRects()[0];
             if (!el || !rect || !token || !/^\d+$/.test(token)) {
               return setHover(null);
             }
@@ -376,8 +403,12 @@ const Home: NextPage<
             setTyping(false);
           }}
         >
+          {/* Other decorations (whitespace marks, placeholders) split a token
+              into several adjacent spans, so the outline is drawn as inset
+              shadows: top and bottom on every piece, the sides only on the
+              first and last */}
           {hover != null && !typing && (
-            <style>{`[data-token="${hover.token}"]{outline:2px solid rgb(15 23 42);outline-offset:-1px;border-radius:2px}`}</style>
+            <style>{tokenOutline(hover.token)}</style>
           )}
 
           {/* A separate element: positioning the token spans themselves would
