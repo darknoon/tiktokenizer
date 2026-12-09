@@ -120,6 +120,16 @@ export const POPULAR: z.infer<typeof allOptions>[] = [
   "codellama/CodeLlama-7b-hf",
 ];
 
+/**
+ * Models that can be scored for perplexity: app model → Tinker `base_model`.
+ * This is Tinker's free variant of the model (65,536-token context); the
+ * /api/logprobs route lets env TINKER_MODEL_INKLING_2_MINI override it.
+ */
+export const logprobModels: Partial<Record<AllOptions, string>> = {
+  "thinkingmachines/Inkling-2-Mini":
+    "thinkingmachines/Inkling-2-Mini:peft:65536:free",
+};
+
 export function isChatModel(
   model: AllOptions
 ): model is z.infer<typeof chatModels> {
