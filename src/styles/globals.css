@@ -1,3 +1,27 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/*
+ * Editor: every line is a paragraph; lines inside a message form one card.
+ * Not in an @layer: these class names are set by ProseMirror at runtime, so
+ * Tailwind would purge the rules it cannot find in the source.
+ */
+.ProseMirror p {
+  @apply border-x border-transparent px-3;
+}
+.ProseMirror p.msg {
+  @apply border-slate-200 bg-slate-50;
+}
+.ProseMirror p.msg-first {
+  @apply mt-2 rounded-t-md border-t pt-3;
+}
+.ProseMirror p.msg-last {
+  @apply mb-2 rounded-b-md border-b pb-3;
+}
+.ProseMirror .special-token {
+  @apply font-medium text-slate-500;
+}
+.ProseMirror .placeholder {
+  @apply italic text-slate-400 underline decoration-dotted;
+}

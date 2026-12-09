@@ -19,19 +19,39 @@ export interface TokenizerResult {
 
 export interface Tokenizer {
   name: string;
+  /** Special tokens this tokenizer encodes as a single token. */
+  specialTokens: string[];
   tokenize(text: string): TokenizerResult;
   free?(): void;
 }
 
+const CL100K_CHAT = {
+  encoding: "cl100k_base",
+  extra: { "<|im_start|>": 100264, "<|im_end|>": 100265, "<|im_sep|>": 100266 },
+} as const;
+
+const O200K_CHAT = {
+  encoding: "o200k_base",
+  extra: { "<|im_start|>": 200264, "<|im_end|>": 200265, "<|im_sep|>": 200266 },
+} as const;
+
+// Chat models get their base encoding extended with the chat special tokens
+const CHAT_ENCODINGS: Record<string, typeof CL100K_CHAT | typeof O200K_CHAT> = {
+  "gpt-3.5-turbo": CL100K_CHAT,
+  "gpt-4": CL100K_CHAT,
+  "gpt-4-32k": CL100K_CHAT,
+  "gpt-4o": O200K_CHAT,
+};
+
 export class TiktokenTokenizer implements Tokenizer {
   private enc: Tiktoken;
   name: string;
+  specialTokens = ["<|endoftext|>"];
+
   constructor(model: z.infer<typeof oaiModels> | z.infer<typeof oaiEncodings>) {
     const isModel = oaiModels.safeParse(model);
     const isEncoding = oaiEncodings.safeParse(model);
-    console.log(isModel.success, isEncoding.success, model)
     if (isModel.success) {
-
       if (
         model === "text-embedding-3-small" ||
         model === "text-embedding-3-large"
@@ -39,21 +59,13 @@ export class TiktokenTokenizer implements Tokenizer {
         throw new Error("Model may be too new");
       }
 
-      const enc =
-        model === "gpt-3.5-turbo" || model === "gpt-4" || model === "gpt-4-32k"
-          ? get_encoding("cl100k_base", {
-              "<|im_start|>": 100264,
-              "<|im_end|>": 100265,
-              "<|im_sep|>": 100266,
-            })
-          : model === "gpt-4o"
-          ? get_encoding("o200k_base", {
-              "<|im_start|>": 200264,
-              "<|im_end|>": 200265,
-              "<|im_sep|>": 200266,
-            })
-          : // @ts-expect-error r50k broken?
-            encoding_for_model(model);
+      const chat = CHAT_ENCODINGS[model];
+      if (chat) this.specialTokens.push(...Object.keys(chat.extra));
+
+      const enc = chat
+        ? get_encoding(chat.encoding, chat.extra)
+        : // @ts-expect-error r50k broken?
+          encoding_for_model(model);
       this.name = enc.name ?? model;
       this.enc = enc;
     } else if (isEncoding.success) {
@@ -82,9 +94,18 @@ export class TiktokenTokenizer implements Tokenizer {
 export class OpenSourceTokenizer implements Tokenizer {
   constructor(private tokenizer: PreTrainedTokenizer, name?: string) {
     this.name = name ?? tokenizer.name;
+    const special: string[] = tokenizer.special_tokens ?? [];
+    this.specialTokens = [
+      ...new Set(
+        special.length > 0
+          ? special
+          : tokenizer.added_tokens.map((token) => token.content)
+      ),
+    ];
   }
 
   name: string;
+  specialTokens: string[];
 
   static async load(
     model: z.infer<typeof openSourceModels>
@@ -96,16 +117,10 @@ export class OpenSourceTokenizer implements Tokenizer {
     env.remotePathTemplate = "/hf/{model}";
     // Set to false for testing!
     // env.useBrowserCache = false;
-    const t = await PreTrainedTokenizer.from_pretrained(model, {
-      progress_callback: (progress: any) =>
-        console.log(`loading "${model}"`, progress),
-    });
-    console.log("loaded tokenizer", model, t.name);
-    return t;
+    return PreTrainedTokenizer.from_pretrained(model);
   }
 
   tokenize(text: string): TokenizerResult {
-    // const tokens = this.tokenizer(text);
     const tokens = this.tokenizer.encode(text);
     const removeFirstToken = (
       hackModelsRemoveFirstToken.options as string[]
@@ -120,23 +135,15 @@ export class OpenSourceTokenizer implements Tokenizer {
 }
 
 export async function createTokenizer(name: string): Promise<Tokenizer> {
-  console.log("createTokenizer", name);
   const oaiEncoding = oaiEncodings.safeParse(name);
-  if (oaiEncoding.success) {
-    console.log("oaiEncoding", oaiEncoding.data);
-    return new TiktokenTokenizer(oaiEncoding.data);
-  }
+  if (oaiEncoding.success) return new TiktokenTokenizer(oaiEncoding.data);
+
   const oaiModel = oaiModels.safeParse(name);
-  if (oaiModel.success) {
-    console.log("oaiModel", oaiModel.data);
-    return new TiktokenTokenizer(oaiModel.data);
-  }
+  if (oaiModel.success) return new TiktokenTokenizer(oaiModel.data);
 
   const ossModel = openSourceModels.safeParse(name);
   if (ossModel.success) {
-    console.log("loading tokenizer", ossModel.data);
     const tokenizer = await OpenSourceTokenizer.load(ossModel.data);
-    console.log("loaded tokenizer", name);
     return new OpenSourceTokenizer(tokenizer, name);
   }
   throw new Error("Invalid model or encoding");

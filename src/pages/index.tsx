@@ -4,18 +4,32 @@ import {
   type NextPage,
 } from "next";
 import Head from "next/head";
-import { useMemo, useState } from "react";
-import { Github, Twitter } from "lucide-react";
+import { useMemo, useRef, useState } from "react";
+import { Columns, Github, RectangleVertical, Twitter } from "lucide-react";
 
-import { ChatGPTEditor } from "../sections/ChatGPTEditor";
+import BN from "bignumber.js";
 import { EncoderSelect } from "~/sections/EncoderSelect";
 import { TokenViewer } from "~/sections/TokenViewer";
-import { TextArea } from "~/components/Input";
-import { type AllOptions, isChatModel, isValidOption } from "~/models";
+import { type AllOptions, isValidOption } from "~/models";
 import { createTokenizer } from "~/models/tokenizer";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
-import { RichEditor } from "~/components/RichEditor";
+import { Editor } from "~/components/Editor";
+import { cn } from "~/utils/cn";
+
+const DEFAULT_TEXT =
+  "<|im_start|>system<|im_sep|>You are a helpful assistant<|im_end|>" +
+  "<|im_start|>user<|im_sep|>I like to eat pizza on Sundays<|im_end|>" +
+  "<|im_start|>assistant<|im_sep|>";
+
+// Price per prompt token
+const PRICING: Record<string, BN> = {
+  "gpt-4": BN("0.03").div(1000),
+  "gpt-4-1106-preview": BN("0.01").div(1000),
+  "gpt-4-32k": BN("0.03").div(1000),
+  "gpt-3.5-turbo": BN("0.0010").div(1000),
+  "gpt-3.5-instruct": BN("0.0015").div(1000),
+};
 
 function useQueryParamsState() {
   const router = useRouter();
@@ -37,14 +51,32 @@ function useQueryParamsState() {
 const Home: NextPage<
   InferGetServerSidePropsType<typeof getServerSideProps>
 > = () => {
-  const [inputText, setInputText] = useState<string>("");
+  const [text, setText] = useState(DEFAULT_TEXT);
+  // Hovered token: its segment index, id(s), and where it sits in the wrapper
+  const [hover, setHover] = useState<{
+    token: string;
+    ids: string;
+    left: number;
+    top: number;
+  } | null>(null);
+  // 1: token ids appear on hover. 2: ids are listed beside the editor.
+  const [columns, setColumns] = useState<1 | 2>(1);
+  // Hover feedback is off while typing, until the mouse really moves again
+  const [typing, setTyping] = useState(false);
+  const mouse = useRef({ x: 0, y: 0 });
   const [model, setModel] = useQueryParamsState();
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
   });
 
-  const tokens = tokenizer.data?.tokenize(inputText);
+  const tokens = useMemo(
+    () => tokenizer.data?.tokenize(text),
+    [tokenizer.data, text]
+  );
+  const tokenCount =
+    tokens?.segments?.reduce((sum, s) => sum + s.tokens.length, 0) ?? 0;
+  const pricing = PRICING[model];
 
   return (
     <>
@@ -52,49 +84,118 @@ const Home: NextPage<
         <title>Tiktokenizer</title>
         <link rel="icon" href="/favicon.ico" />
       </Head>
-      <main className="mx-auto flex min-h-screen max-w-[1200px] flex-col gap-4 p-8">
-        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-          <h1 className="text-4xl font-bold">Tiktokenizer</h1>
-
-          <EncoderSelect
-            value={model}
-            isLoading={tokenizer.isFetching}
-            onChange={(update) => {
-              setModel(update);
-              if (isChatModel(update) !== isChatModel(model)) {
-                setInputText("");
-              }
-            }}
-          />
-        </div>
-
-        {tokenizer.isLoading ? (
-          "Rich text loading…"
-        ) : (
-          <RichEditor
-            tokenizer={tokenizer.data!}
-            value={inputText}
-            onChange={setInputText}
-          />
+      <main
+        className={cn(
+          "mx-auto flex min-h-screen flex-col gap-4 p-8",
+          columns === 1 ? "max-w-[900px]" : "max-w-[1400px]"
         )}
+      >
+        <div className="flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+          <h1 className="text-2xl font-bold">Tiktokenizer</h1>
 
-        <div className="grid gap-4 md:grid-cols-2">
-          <section className="flex flex-col gap-4">
-            {isChatModel(model) && (
-              <ChatGPTEditor model={model} onChange={setInputText} />
-            )}
+          <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+            <p className="flex items-baseline gap-1.5">
+              <span className="text-2xl font-semibold tabular-nums">
+                {tokenCount}
+              </span>
+              <span className="text-sm text-slate-500">tokens</span>
+              {pricing != null && (
+                <span className="text-sm tabular-nums text-slate-400">
+                  · ${pricing.multipliedBy(tokenCount).toFixed()}
+                </span>
+              )}
+            </p>
 
-            <TextArea
-              value={inputText}
-              onChange={(e) => setInputText(e.target.value)}
-              className="min-h-[256px] rounded-md border p-4 font-mono shadow-sm"
+            <div className="flex rounded-md border p-0.5">
+              {([1, 2] as const).map((n) => (
+                <button
+                  key={n}
+                  type="button"
+                  title={
+                    n === 1
+                      ? "One column: token ids on hover"
+                      : "Two columns: token ids beside the text"
+                  }
+                  aria-pressed={columns === n}
+                  onClick={() => setColumns(n)}
+                  className={cn(
+                    "rounded p-1.5 text-slate-400 hover:text-slate-700",
+                    columns === n && "bg-slate-200 text-slate-900"
+                  )}
+                >
+                  {n === 1 ? (
+                    <RectangleVertical size={16} />
+                  ) : (
+                    <Columns size={16} />
+                  )}
+                </button>
+              ))}
+            </div>
+
+            <EncoderSelect
+              value={model}
+              isLoading={tokenizer.isFetching}
+              onChange={setModel}
             />
-          </section>
-
-          <section className="flex flex-col gap-4">
-            <TokenViewer model={model} data={tokens} isFetching={false} />
-          </section>
+          </div>
         </div>
+
+        {/* Hovering a token outlines it in both the editor and the id list */}
+        <div
+          className={cn(
+            "relative grid items-start gap-4",
+            columns === 2 && "md:grid-cols-2"
+          )}
+          onMouseOver={(e) => {
+            const el = (e.target as HTMLElement).closest("[data-token]");
+            const token = el?.getAttribute("data-token");
+            const rect = el?.getClientRects()[0];
+            if (!el || !rect || !token || !/^\d+$/.test(token)) {
+              return setHover(null);
+            }
+            const box = e.currentTarget.getBoundingClientRect();
+            setHover({
+              token,
+              ids: el.getAttribute("data-ids") ?? el.textContent ?? "",
+              left: rect.left - box.left,
+              top: rect.top - box.top,
+            });
+          }}
+          onMouseLeave={() => setHover(null)}
+          onKeyDown={() => setTyping(true)}
+          onMouseMove={(e) => {
+            // Text reflowing under a resting pointer also fires mouse events
+            const { x, y } = mouse.current;
+            if (e.clientX === x && e.clientY === y) return;
+            mouse.current = { x: e.clientX, y: e.clientY };
+            setTyping(false);
+          }}
+        >
+          {hover != null && !typing && (
+            <style>{`[data-token="${hover.token}"]{outline:2px solid rgb(15 23 42);outline-offset:-1px;border-radius:2px}`}</style>
+          )}
+
+          {/* A separate element: positioning the token spans themselves would
+              paint their backgrounds over the text caret */}
+          {hover != null && !typing && columns === 1 && (
+            <div
+              className="pointer-events-none absolute z-10 -mt-1 -translate-y-full whitespace-nowrap rounded bg-slate-900 px-1.5 py-0.5 font-mono text-xs text-white"
+              style={{ left: hover.left, top: hover.top }}
+            >
+              {hover.ids}
+            </div>
+          )}
+
+          <Editor
+            defaultValue={DEFAULT_TEXT}
+            onChange={setText}
+            segments={tokens?.segments}
+            specialTokens={tokenizer.data?.specialTokens ?? []}
+          />
+
+          {columns === 2 && <TokenViewer segments={tokens?.segments} />}
+        </div>
+
         <style jsx>
           {`
             .diagram-link:hover > span {
