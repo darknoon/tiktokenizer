@@ -5,7 +5,14 @@ import {
 } from "next";
 import Head from "next/head";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Columns, Github, RectangleVertical, Twitter } from "lucide-react";
+import {
+  Check,
+  ChevronDown,
+  Columns,
+  Github,
+  RectangleVertical,
+  Twitter,
+} from "lucide-react";
 
 import BN from "bignumber.js";
 import { EncoderSelect } from "~/sections/EncoderSelect";
@@ -20,35 +27,16 @@ import { createTokenizer } from "~/models/tokenizer";
 import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "~/components/Select";
+import { Popover, PopoverContent, PopoverTrigger } from "~/components/Popover";
 import { cn } from "~/utils/cn";
 import { perplexity, segmentSurprisals } from "~/utils/perplexity";
+import { exampleText, examplesFor, formatOf } from "~/utils/examples";
 
-const DEFAULT_TEXT =
-  "<|im_start|>system<|im_sep|>You are a helpful assistant<|im_end|>" +
-  "<|im_start|>user<|im_sep|>I like to eat pizza on Sundays<|im_end|>" +
-  "<|im_start|>assistant<|im_sep|>";
+const DEFAULT_EXAMPLE = "Chat";
 
-// The starting conversation for models whose chat format is not ChatML.
-// Inkling: as its chat template renders it, including the "Thinking effort"
-// system message the template always adds before the first user message.
-// The reply starts with a thinking block because the model expects one: when
-// scored without it, `<|content_text|>` after `<|message_model|>` cost 35 bits.
-const DEFAULT_TEXTS: Partial<Record<AllOptions, string>> = {
-  "thinkingmachines/Inkling-2-Mini":
-    "<|message_system|><|content_text|>You are a helpful assistant<|end_message|>" +
-    "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>" +
-    "<|message_user|><|content_text|>I like to eat pizza on Sundays<|end_message|>" +
-    "<|message_model|><|content_thinking|>The user shared a simple personal preference. A short, friendly reply with a follow-up question fits.<|end_message|>" +
-    "<|message_model|><|content_text|>Sunday pizza sounds like a great tradition. What do you usually order?<|end_message|>" +
-    "<|content_model_end_sampling|>",
-};
+// Every toolbar control: plain text or an icon, with only a hover background
+const ITEM =
+  "flex h-8 shrink-0 items-center gap-1 rounded-md px-2 hover:bg-slate-100 hover:text-slate-900";
 
 // Price per prompt token
 const PRICING: Record<string, BN> = {
@@ -110,6 +98,8 @@ function useQueryParamsState() {
 
   return [params, setParams] as const;
 }
+const MENU_ITEM =
+  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
 
 const Home: NextPage<
   InferGetServerSidePropsType<typeof getServerSideProps>
@@ -130,13 +120,21 @@ const Home: NextPage<
   const mouse = useRef({ x: 0, y: 0 });
   const [model, setModel] = useQueryParamsState();
 
-  // Until the user edits, the editor shows the selected model's own starting
-  // conversation; after the first edit, switching models keeps their text.
+  // The editor shows an example, written in the selected model's chat format.
+  // Until the user edits it, switching models reloads it in the new format;
+  // after the first edit, switching models keeps their text.
+  const [example, setExample] = useState({ name: DEFAULT_EXAMPLE, loads: 0 });
+  const [examplesOpen, setExamplesOpen] = useState(false);
   const [draft, setDraft] = useState<string | null>(null);
   const [seedModel, setSeedModel] = useState(model);
   if (draft === null && seedModel !== model) setSeedModel(model);
-  const seed = DEFAULT_TEXTS[seedModel] ?? DEFAULT_TEXT;
+  const seedFormat = formatOf(seedModel);
+  const seed =
+    exampleText(example.name, seedFormat) ??
+    exampleText(DEFAULT_EXAMPLE, seedFormat) ??
+    "";
   const text = draft ?? seed;
+  const [whitespace, setWhitespace] = useState(false);
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -204,67 +202,118 @@ const Home: NextPage<
         <div className="flex items-center justify-between gap-4 whitespace-nowrap text-sm">
           <h1 className="shrink-0 font-semibold">Tiktokenizer</h1>
 
-          <div className="flex min-w-0 items-center gap-4">
-            <p className="flex shrink-0 items-baseline gap-1">
-              <span className="font-semibold tabular-nums">{tokenCount}</span>
+          <div className="flex min-w-0 items-center gap-2">
+            <p className="shrink-0">
+              <span className="font-semibold tabular-nums">{tokenCount}</span>{" "}
               <span className="text-slate-500">tokens</span>
-              {pricing != null && (
-                <span className="hidden tabular-nums text-slate-400 md:inline">
-                  · ${pricing.multipliedBy(tokenCount).toFixed()}
-                </span>
-              )}
-              {logprobs != null ? (
-                <span className="hidden tabular-nums text-slate-500 sm:inline">
-                  · ppl {perplexity(logprobs)?.toFixed(1) ?? "–"}
-                </span>
-              ) : scoreError != null ? (
-                <span
-                  className="hidden text-red-600 sm:inline"
-                  title={scoreError}
-                >
-                  · logprobs failed
-                </span>
-              ) : (
-                scorable && (
-                  <span className="hidden text-slate-500 sm:inline">
-                    · scoring…
-                  </span>
-                )
-              )}
             </p>
-
-            <Select
-              value={highlight}
-              onValueChange={(v) => setHighlight(v as typeof highlight)}
-            >
-              <SelectTrigger
-                aria-label="Highlight"
-                title={
-                  canScore
-                    ? undefined
-                    : `Logprobs are only for: ${LOGPROB_MODEL_NAMES}`
-                }
-                className="h-9 w-auto shrink-0 gap-2 border-slate-200"
+            {pricing != null && (
+              <p className="hidden shrink-0 tabular-nums text-slate-500 md:block">
+                ${pricing.multipliedBy(tokenCount).toFixed()}
+              </p>
+            )}
+            {logprobs != null ? (
+              <p className="hidden shrink-0 sm:block">
+                <span className="font-semibold tabular-nums">
+                  {perplexity(logprobs)?.toFixed(1) ?? "–"}
+                </span>{" "}
+                <span className="text-slate-500">ppl</span>
+              </p>
+            ) : scoreError != null ? (
+              <p
+                className="hidden shrink-0 text-red-600 sm:block"
+                title={scoreError}
               >
-                <span className="hidden text-slate-500 sm:inline">
-                  Highlight
-                </span>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">None</SelectItem>
-                <SelectItem value="tokens">Tokens</SelectItem>
-                <SelectItem
-                  value="logprobs"
-                  disabled={!canScore}
-                  title={`Only for: ${LOGPROB_MODEL_NAMES}`}
-                >
-                  Logprobs
-                </SelectItem>
-              </SelectContent>
-            </Select>
+                logprobs failed
+              </p>
+            ) : (
+              scorable && (
+                <p className="hidden shrink-0 text-slate-500 sm:block">
+                  scoring…
+                </p>
+              )
+            )}
 
-            <div className="flex h-9 shrink-0 items-center rounded-md border border-slate-200 p-0.5">
+            <Popover open={examplesOpen} onOpenChange={setExamplesOpen}>
+              <PopoverTrigger asChild>
+                <button type="button" className={ITEM}>
+                  Examples
+                  <ChevronDown size={14} className="opacity-50" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-44 p-1 text-sm">
+                {examplesFor(formatOf(model)).map(({ name }) => (
+                  <button
+                    key={name}
+                    type="button"
+                    className={MENU_ITEM}
+                    onClick={() => {
+                      // Replaces the editor's text, edited or not
+                      setExample((e) => ({ name, loads: e.loads + 1 }));
+                      setSeedModel(model);
+                      setDraft(null);
+                      setExamplesOpen(false);
+                    }}
+                  >
+                    {name}
+                  </button>
+                ))}
+              </PopoverContent>
+            </Popover>
+
+            <Popover>
+              <PopoverTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="View"
+                  className={cn(ITEM, "capitalize")}
+                >
+                  {highlight}
+                  <ChevronDown size={14} className="opacity-50" />
+                </button>
+              </PopoverTrigger>
+              <PopoverContent align="start" className="w-48 p-1 text-sm">
+                <p className="px-2 py-1 text-xs text-slate-500">Highlight</p>
+                {(["none", "tokens", "logprobs"] as const).map((value) => {
+                  const disabled = value === "logprobs" && !canScore;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="menuitemradio"
+                      aria-checked={highlight === value}
+                      disabled={disabled}
+                      title={
+                        disabled
+                          ? `Only for: ${LOGPROB_MODEL_NAMES}`
+                          : undefined
+                      }
+                      className={MENU_ITEM}
+                      onClick={() => setHighlight(value)}
+                    >
+                      <Check
+                        size={14}
+                        className={cn(highlight !== value && "invisible")}
+                      />
+                      <span className="capitalize">{value}</span>
+                    </button>
+                  );
+                })}
+                <hr className="my-1 border-slate-200" />
+                <button
+                  type="button"
+                  role="menuitemcheckbox"
+                  aria-checked={whitespace}
+                  className={MENU_ITEM}
+                  onClick={() => setWhitespace((v) => !v)}
+                >
+                  <Check size={14} className={cn(!whitespace && "invisible")} />
+                  Show whitespace
+                </button>
+              </PopoverContent>
+            </Popover>
+
+            <div className="flex shrink-0 items-center">
               {([1, 2] as const).map((n) => (
                 <button
                   key={n}
@@ -276,10 +325,7 @@ const Home: NextPage<
                   }
                   aria-pressed={columns === n}
                   onClick={() => setColumns(n)}
-                  className={cn(
-                    "flex h-full items-center rounded px-2 text-slate-400 hover:text-slate-700",
-                    columns === n && "bg-slate-200 text-slate-900"
-                  )}
+                  className={cn(ITEM, columns !== n && "text-slate-400")}
                 >
                   {n === 1 ? (
                     <RectangleVertical size={16} />
@@ -350,13 +396,14 @@ const Home: NextPage<
             )}
 
           <Editor
-            // Remounts only to load another model's starting text
-            key={seed}
+            // Remounts only to load an example
+            key={`${example.loads}:${seed}`}
             defaultValue={seed}
             onChange={setDraft}
             segments={tokens?.segments}
             values={surprisals}
             colors={highlight !== "none"}
+            whitespace={whitespace}
             specialTokens={tokenizer.data?.specialTokens ?? []}
           />
 
