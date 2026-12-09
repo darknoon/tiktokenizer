@@ -182,6 +182,9 @@ const Home: NextPage<
     "";
   const text = draft ?? seed;
   const [whitespace, setWhitespace] = useState(true);
+  // Logprobs mode: leave tokens SFT does not train on unshaded, and out of
+  // the perplexity
+  const [trainedOnly, setTrainedOnly] = useState(true);
   const tokenizer = useQuery({
     queryKey: [model],
     queryFn: ({ queryKey: [model] }) => createTokenizer(model!),
@@ -258,6 +261,7 @@ const Home: NextPage<
     () => (tokens?.segments ? segmentRoles(tokens.segments) : undefined),
     [tokens]
   );
+  const masked = highlight === "logprobs" && trainedOnly && roles != null;
   const colors = useMemo(
     () =>
       highlight === "roles"
@@ -265,6 +269,25 @@ const Home: NextPage<
         : highlight === "tokens",
     [highlight, roles]
   );
+  const shownSurprisals = useMemo(
+    () =>
+      masked
+        ? surprisals?.map((bits, i) =>
+            lossWeight(roles![i]!) > 0 ? bits : null
+          )
+        : surprisals,
+    [masked, surprisals, roles]
+  );
+  const shownPerplexity = useMemo(() => {
+    if (!logprobs) return null;
+    if (!masked || !tokens?.segments) return perplexity(logprobs);
+    const trained = logprobs.map(() => false);
+    tokens.segments.forEach((segment, i) => {
+      if (lossWeight(roles![i]!) > 0)
+        for (const { idx } of segment.tokens) trained[idx] = true;
+    });
+    return perplexity(logprobs.map((lp, idx) => (trained[idx] ? lp : null)));
+  }, [logprobs, masked, tokens, roles]);
 
   // Where each segment starts in the text, to find the token under a newline
   const segmentStarts = useMemo(() => {
@@ -362,7 +385,7 @@ const Home: NextPage<
                   )}
                 >
                   {logprobs != null
-                    ? formatPerplexity(perplexity(logprobs))
+                    ? formatPerplexity(shownPerplexity)
                     : scoreError != null
                     ? "failed"
                     : scorable
@@ -462,6 +485,21 @@ const Home: NextPage<
                   <Check size={14} className={cn(!whitespace && "invisible")} />
                   Show whitespace
                 </button>
+                {highlight === "logprobs" && (
+                  <button
+                    type="button"
+                    role="menuitemcheckbox"
+                    aria-checked={trainedOnly}
+                    className={MENU_ITEM}
+                    onClick={() => setTrainedOnly((v) => !v)}
+                  >
+                    <Check
+                      size={14}
+                      className={cn(!trainedOnly && "invisible")}
+                    />
+                    Shade trained tokens only
+                  </button>
+                )}
               </PopoverContent>
             </Popover>
 
@@ -602,7 +640,7 @@ const Home: NextPage<
             defaultValue={seed}
             onChange={setDraft}
             segments={tokens?.segments}
-            values={surprisals}
+            values={shownSurprisals}
             // In logprobs mode tokens are plain until their scores arrive
             colors={colors}
             whitespace={whitespace}

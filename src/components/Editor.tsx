@@ -82,11 +82,9 @@ function tokenDecorations(
   segments.forEach((segment, i) => {
     const end = offset + segment.text.length;
     if (end > offset) {
-      const fill = scored
-        ? null
-        : Array.isArray(colors)
+      const fill = Array.isArray(colors)
         ? colors[i]
-        : colors
+        : colors && !scored
         ? COLORS[i % COLORS.length]
         : null;
       const classes = fill ? [fill] : [];
