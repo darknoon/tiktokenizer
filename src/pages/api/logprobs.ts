@@ -13,7 +13,7 @@ const tinkerModels: Record<string, string | undefined> = logprobModels;
 
 const requestSchema = z.object({
   model: z.enum(Object.keys(logprobModels) as [string, ...string[]]),
-  tokens: z.number().int().array().min(2).max(8192),
+  tokens: z.number().int().array().min(2).max(65536),
 });
 
 const resultSchema = z.union([
