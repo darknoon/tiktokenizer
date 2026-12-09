@@ -29,7 +29,7 @@ import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/Popover";
 import { cn } from "~/utils/cn";
-import { ROLE_CLASS, lossWeight, segmentRoles, type Role } from "~/utils/roles";
+import { ROLE_CLASS, lossWeight, segmentRoles } from "~/utils/roles";
 import { keepPrefix, perplexity, segmentSurprisals } from "~/utils/perplexity";
 import { exampleText, examplesFor, formatOf } from "~/utils/examples";
 
@@ -450,21 +450,6 @@ const Home: NextPage<
                       </button>
                     );
                   }
-                )}
-                {highlight === "roles" && (
-                  <div className="space-y-0.5 py-1 pl-8 pr-2 text-xs text-slate-600">
-                    {(Object.keys(ROLE_CLASS) as Role[]).map((role) => (
-                      <div key={role} className="flex items-center gap-1.5">
-                        <span
-                          className={cn("h-3 w-3 rounded-sm", ROLE_CLASS[role])}
-                        />
-                        <span className="flex-1">{role}</span>
-                        <span className="tabular-nums text-slate-400">
-                          w {lossWeight(role)}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
                 )}
                 <hr className="my-1 border-slate-200" />
                 <button
