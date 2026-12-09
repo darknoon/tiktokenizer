@@ -251,14 +251,26 @@ export function Editor(props: {
       }),
       attributes: {
         // Wrapping comes from prosemirror.css: `white-space: break-spaces`, so
-        // a long run of spaces wraps instead of hanging past the edge
-        class: "flex-1 py-2 font-mono text-sm leading-6 outline-none",
+        // a long run of spaces wraps instead of hanging past the edge.
+        // `overflow-wrap: anywhere` also breaks long strings with no spaces
+        // (escaped JSON, base64), which would otherwise widen the whole page
+        class:
+          "flex-1 py-2 font-mono text-sm leading-6 outline-none [overflow-wrap:anywhere]",
       },
       // The default parser collapses blank lines
       // Full-page editor: the page scrolls, and the caret keeps clear of the edges
       scrollThreshold: 48,
       scrollMargin: 48,
       clipboardTextParser: (text) => new Slice(textToFragment(text), 1, 1),
+      // Always paste the plain text. The HTML that editors and browsers put
+      // on the clipboard loses newlines and skips the message splitting
+      handlePaste(view, event) {
+        const text = event.clipboardData?.getData("text/plain");
+        if (!text) return false;
+        const slice = new Slice(textToFragment(text), 1, 1);
+        view.dispatch(view.state.tr.replaceSelection(slice).scrollIntoView());
+        return true;
+      },
       clipboardTextSerializer: (slice) => fragmentToText(slice.content),
       dispatchTransaction(tr) {
         const state = view.state.apply(tr);
