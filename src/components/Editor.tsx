@@ -27,8 +27,11 @@ export { docToText, textToDoc, textToFragment };
 type TokenMeta = {
   segments: Segment[] | undefined;
   values: (number | null)[] | undefined;
-  colors: boolean;
+  colors: Colors;
 };
+
+/** Cycle a colour per token, plain text, or a class per segment */
+type Colors = boolean | (string | null)[];
 
 const tokenKey = new PluginKey<DecorationSet>("tokens");
 
@@ -58,15 +61,15 @@ function messageDecorations(doc: Node): Decoration[] {
 }
 
 /**
- * Colour each token: cycling colours, or shaded by `values` (surprisal in
- * bits, one per segment). Skipped when the segments are for a different text.
+ * Colour each token: cycling colours, a class per segment, or shaded by
+ * `values` (surprisal in bits, one per segment). Skipped when the segments are for a different text.
  */
 function tokenDecorations(
   doc: Node,
   segments: Segment[],
   specialTokens: string[],
   values?: (number | null)[],
-  colors = true
+  colors: Colors = true
 ): Decoration[] {
   const length = segments.reduce((sum, s) => sum + s.text.length, 0);
   if (length !== docToText(doc).length) return [];
@@ -79,7 +82,14 @@ function tokenDecorations(
   segments.forEach((segment, i) => {
     const end = offset + segment.text.length;
     if (end > offset) {
-      const classes = scored || !colors ? [] : [COLORS[i % COLORS.length]!];
+      const fill = scored
+        ? null
+        : Array.isArray(colors)
+        ? colors[i]
+        : colors
+        ? COLORS[i % COLORS.length]
+        : null;
+      const classes = fill ? [fill] : [];
       if (specialTokens.includes(segment.text)) classes.push("special-token");
       const attrs: Record<string, string> = {
         "data-token": String(i),
@@ -212,8 +222,9 @@ export function Editor(props: {
   segments: Segment[] | undefined;
   /** Surprisal in bits per segment; shades the tokens instead of colouring */
   values?: (number | null)[];
-  /** Cycle a background colour per token (default). Off: plain text. */
-  colors?: boolean;
+  /** Cycle a background colour per token (default), plain text when off, or
+   * a background class per segment */
+  colors?: Colors;
   /** Mark spaces, tabs and newlines */
   whitespace?: boolean;
   specialTokens: string[];

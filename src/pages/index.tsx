@@ -29,6 +29,7 @@ import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/Popover";
 import { cn } from "~/utils/cn";
+import { ROLE_CLASS, lossWeight, segmentRoles, type Role } from "~/utils/roles";
 import { keepPrefix, perplexity, segmentSurprisals } from "~/utils/perplexity";
 import { exampleText, examplesFor, formatOf } from "~/utils/examples";
 
@@ -196,10 +197,11 @@ const Home: NextPage<
 
   // What the token backgrounds show. "none" still styles special tokens and
   // draws message cards. "logprobs" shades each token by how surprising it is
-  // to the model itself, and needs a model that can be scored.
+  // to the model itself, and needs a model that can be scored. "roles"
+  // colours each token by the role of its message.
   const canScore = logprobModels[model] != null;
   const [highlightChoice, setHighlight] = useState<
-    "none" | "tokens" | "logprobs"
+    "none" | "tokens" | "roles" | "logprobs"
   >("tokens");
   const highlight =
     highlightChoice === "logprobs" && !canScore ? "tokens" : highlightChoice;
@@ -249,6 +251,19 @@ const Home: NextPage<
         ? segmentSurprisals(tokens.segments, shownLogprobs)
         : undefined,
     [shownLogprobs, tokens]
+  );
+
+  // The role of each token's message, and so whether SFT trains on it
+  const roles = useMemo(
+    () => (tokens?.segments ? segmentRoles(tokens.segments) : undefined),
+    [tokens]
+  );
+  const colors = useMemo(
+    () =>
+      highlight === "roles"
+        ? roles?.map((role) => (role ? ROLE_CLASS[role] : null)) ?? false
+        : highlight === "tokens",
+    [highlight, roles]
   );
 
   // Where each segment starts in the text, to find the token under a newline
@@ -302,10 +317,20 @@ const Home: NextPage<
     return {
       ids: segment.tokens.map((t) => t.id),
       bits: surprisals?.[i] ?? null,
+      role: roles?.[i] ?? null,
       newlines,
       alternatives,
     };
-  }, [hover, tokens, segmentStarts, surprisals, logprobs, top, tokenizer.data]);
+  }, [
+    hover,
+    tokens,
+    segmentStarts,
+    surprisals,
+    roles,
+    logprobs,
+    top,
+    tokenizer.data,
+  ]);
 
   return (
     <>
@@ -399,31 +424,48 @@ const Home: NextPage<
               </PopoverTrigger>
               <PopoverContent align="start" className="w-48 p-1 text-sm">
                 <p className="px-2 py-1 text-xs text-slate-500">Highlight</p>
-                {(["none", "tokens", "logprobs"] as const).map((value) => {
-                  const disabled = value === "logprobs" && !canScore;
-                  return (
-                    <button
-                      key={value}
-                      type="button"
-                      role="menuitemradio"
-                      aria-checked={highlight === value}
-                      disabled={disabled}
-                      title={
-                        disabled
-                          ? `Only for: ${LOGPROB_MODEL_NAMES}`
-                          : undefined
-                      }
-                      className={MENU_ITEM}
-                      onClick={() => setHighlight(value)}
-                    >
-                      <Check
-                        size={14}
-                        className={cn(highlight !== value && "invisible")}
-                      />
-                      <span className="capitalize">{value}</span>
-                    </button>
-                  );
-                })}
+                {(["none", "tokens", "roles", "logprobs"] as const).map(
+                  (value) => {
+                    const disabled = value === "logprobs" && !canScore;
+                    return (
+                      <button
+                        key={value}
+                        type="button"
+                        role="menuitemradio"
+                        aria-checked={highlight === value}
+                        disabled={disabled}
+                        title={
+                          disabled
+                            ? `Only for: ${LOGPROB_MODEL_NAMES}`
+                            : undefined
+                        }
+                        className={MENU_ITEM}
+                        onClick={() => setHighlight(value)}
+                      >
+                        <Check
+                          size={14}
+                          className={cn(highlight !== value && "invisible")}
+                        />
+                        <span className="capitalize">{value}</span>
+                      </button>
+                    );
+                  }
+                )}
+                {highlight === "roles" && (
+                  <div className="space-y-0.5 py-1 pl-8 pr-2 text-xs text-slate-600">
+                    {(Object.keys(ROLE_CLASS) as Role[]).map((role) => (
+                      <div key={role} className="flex items-center gap-1.5">
+                        <span
+                          className={cn("h-3 w-3 rounded-sm", ROLE_CLASS[role])}
+                        />
+                        <span className="flex-1">{role}</span>
+                        <span className="tabular-nums text-slate-400">
+                          w {lossWeight(role)}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <hr className="my-1 border-slate-200" />
                 <button
                   type="button"
@@ -540,6 +582,8 @@ const Home: NextPage<
                 }}
               >
                 {hovered.ids.join(", ")}
+                {hovered.role != null &&
+                  ` · ${hovered.role} · w ${lossWeight(hovered.role)}`}
                 {hovered.bits != null &&
                   ` · ${hovered.bits.toFixed(2)} bits · p ${percent(
                     -hovered.bits * Math.LN2
@@ -575,7 +619,7 @@ const Home: NextPage<
             segments={tokens?.segments}
             values={surprisals}
             // In logprobs mode tokens are plain until their scores arrive
-            colors={highlight === "tokens"}
+            colors={colors}
             whitespace={whitespace}
             specialTokens={tokenizer.data?.specialTokens ?? []}
           />
