@@ -194,7 +194,7 @@ function tokenOutline(token: string, newlines: number[]) {
 }
 
 const MENU_ITEM =
-  "flex w-full items-center gap-2 rounded px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
+  "flex w-full items-center gap-2 whitespace-nowrap rounded px-2 py-1.5 text-left hover:bg-slate-100 disabled:opacity-40 disabled:hover:bg-transparent";
 
 const Home: NextPage<
   InferGetServerSidePropsType<typeof getServerSideProps>
@@ -522,7 +522,7 @@ const Home: NextPage<
                   <ChevronDown size={14} className="opacity-50" />
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-48 p-1 text-sm">
+              <PopoverContent align="start" className="w-auto min-w-[12rem] p-1 text-sm">
                 <p className="px-2 py-1 text-xs text-slate-500">Highlight</p>
                 {(["none", "tokens", "roles", "logprobs"] as const).map(
                   (value) => {
