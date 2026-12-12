@@ -1,6 +1,7 @@
 import { type Tiktoken } from "tiktoken";
 import Graphemer from "graphemer";
 import { type PreTrainedTokenizer } from "@xenova/transformers";
+import type { InlineImage } from "./images";
 
 const textDecoder = new TextDecoder();
 const graphemer = new Graphemer();
@@ -8,6 +9,8 @@ const graphemer = new Graphemer();
 export type Segment = {
   text: string;
   tokens: { id: number; idx: number }[];
+  /** An inline image: `text` is its data URI, one token per patch */
+  image?: InlineImage;
 };
 
 export function getTiktokenSegments(

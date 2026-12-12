@@ -3,6 +3,7 @@ import { get_encoding, encoding_for_model, type Tiktoken } from "tiktoken";
 import { oaiEncodings, oaiModels, openSourceModels } from ".";
 import { PreTrainedTokenizer, env } from "@xenova/transformers";
 import type { z } from "zod";
+import { IMAGE_TOKEN, findImages } from "~/utils/images";
 import {
   getHuggingfaceSegments,
   getTiktokenSegments,
@@ -149,7 +150,70 @@ export class OpenSourceTokenizer implements Tokenizer {
   }
 }
 
+/**
+ * Tokenize text that may hold inline images: the text around each image is
+ * tokenized on its own, and each image becomes one position per patch.
+ * Images sit between special tokens, so the cuts do not change the tokens.
+ */
+function tokenizeWithImages(
+  tokenize: (text: string) => TokenizerResult,
+  text: string
+): TokenizerResult {
+  const images = findImages(text);
+  if (images.length === 0) return tokenize(text);
+
+  const result: TokenizerResult = {
+    name: "",
+    tokens: [],
+    segments: [],
+    count: 0,
+  };
+  const addText = (part: string) => {
+    if (!part) return;
+    const r = tokenize(part);
+    const offset = result.tokens.length;
+    result.name = r.name;
+    result.tokens.push(...r.tokens);
+    for (const s of r.segments ?? []) {
+      result.segments!.push({
+        text: s.text,
+        tokens: s.tokens.map((t) => ({ id: t.id, idx: t.idx + offset })),
+      });
+    }
+  };
+
+  let at = 0;
+  for (const image of images) {
+    addText(text.slice(at, image.start));
+    const offset = result.tokens.length;
+    const n = image.columns * image.rows;
+    result.tokens.push(...new Array<number>(n).fill(IMAGE_TOKEN));
+    result.segments!.push({
+      text: text.slice(image.start, image.end),
+      tokens: Array.from({ length: n }, (_, i) => ({
+        id: IMAGE_TOKEN,
+        idx: offset + i,
+      })),
+      image,
+    });
+    at = image.end;
+  }
+  addText(text.slice(at));
+  result.count = result.tokens.length;
+  return result;
+}
+
+function supportImages(tokenizer: Tokenizer): Tokenizer {
+  const tokenize = tokenizer.tokenize.bind(tokenizer);
+  tokenizer.tokenize = (text) => tokenizeWithImages(tokenize, text);
+  return tokenizer;
+}
+
 export async function createTokenizer(name: string): Promise<Tokenizer> {
+  return supportImages(await createPlainTokenizer(name));
+}
+
+async function createPlainTokenizer(name: string): Promise<Tokenizer> {
   const oaiEncoding = oaiEncodings.safeParse(name);
   if (oaiEncoding.success) return new TiktokenTokenizer(oaiEncoding.data);
 

@@ -20,6 +20,7 @@ import {
   textToFragment,
 } from "~/utils/editorText";
 import { surprisalColor } from "~/utils/perplexity";
+import { PATCH, type InlineImage } from "~/utils/images";
 import type { Segment } from "~/utils/segments";
 
 export { docToText, textToDoc, textToFragment };
@@ -81,7 +82,21 @@ function tokenDecorations(
 
   segments.forEach((segment, i) => {
     const end = offset + segment.text.length;
-    if (end > offset) {
+    if (segment.image) {
+      // The data URI stays in the text but is hidden behind its patch grid
+      const from = offsetToPos(starts, offset);
+      decorations.push(
+        Decoration.inline(from, offsetToPos(starts, end), {
+          class: "image-source",
+          "data-token": String(i),
+        }),
+        Decoration.widget(from, () => imageGrid(segment.image!, i), {
+          side: -1,
+          key: `image-${i}-${segment.image.start}-${segment.text.length}`,
+          ignoreSelection: true,
+        })
+      );
+    } else if (end > offset) {
       const fill = Array.isArray(colors)
         ? colors[i]
         : colors && !scored
@@ -110,6 +125,37 @@ function tokenDecorations(
     offset = end;
   });
   return decorations;
+}
+
+/** Largest width an image is drawn at, in CSS pixels */
+const IMAGE_MAX_WIDTH = 480;
+
+/**
+ * An inline image with its patch grid over it: one cell per position the
+ * model sees. The grid can run past the image's edge, since partial patches
+ * at the right and bottom still take a whole position.
+ */
+function imageGrid(image: InlineImage, token: number): HTMLElement {
+  const scale = Math.min(1, IMAGE_MAX_WIDTH / (image.columns * PATCH));
+  const cell = PATCH * scale;
+  const box = document.createElement("span");
+  box.className = "image-grid";
+  box.contentEditable = "false";
+  box.dataset.token = String(token);
+  box.dataset.columns = String(image.columns);
+  box.dataset.rows = String(image.rows);
+  box.style.width = `${image.columns * cell}px`;
+  box.style.height = `${image.rows * cell}px`;
+  box.style.backgroundSize = `${cell}px ${cell}px`;
+
+  const img = document.createElement("img");
+  img.src = `data:image/${image.format};base64,${image.data}`;
+  img.alt = `${image.width}×${image.height} image`;
+  img.draggable = false;
+  img.style.width = `${image.width * scale}px`;
+  img.style.height = `${image.height * scale}px`;
+  box.append(img);
+  return box;
 }
 
 /**

@@ -29,6 +29,7 @@ import { useRouter } from "next/router";
 import { Editor } from "~/components/Editor";
 import { Popover, PopoverContent, PopoverTrigger } from "~/components/Popover";
 import { cn } from "~/utils/cn";
+import type { InlineImage } from "~/utils/images";
 import { ROLE_CLASS, lossWeight, segmentRoles } from "~/utils/roles";
 import { keepPrefix, perplexity, segmentSurprisals } from "~/utils/perplexity";
 import { exampleText, examplesFor, formatOf } from "~/utils/examples";
@@ -67,11 +68,23 @@ const LOGPROB_MODEL_NAMES = (Object.keys(logprobModels) as AllOptions[])
   .map(modelName)
   .join(", ");
 
-async function fetchLogprobs(model: string, tokens: number[]) {
+async function fetchLogprobs(
+  model: string,
+  tokens: number[],
+  images: InlineImage[]
+) {
   const res = await fetch("/api/logprobs", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ model, tokens }),
+    body: JSON.stringify({
+      model,
+      tokens,
+      images: images.map((image) => ({
+        format: image.format,
+        data: image.data,
+        positions: image.columns * image.rows,
+      })),
+    }),
   });
   const body = (await res.json().catch(() => ({}))) as {
     logprobs?: (number | null)[];
@@ -207,6 +220,8 @@ const Home: NextPage<
     bottom: number;
     /** Too close to the top of the window for a tooltip above it */
     below: boolean;
+    /** In an image: the patch under the pointer, and its size on screen */
+    cell?: { row: number; column: number; size: number };
   } | null>(null);
   // 1: token ids appear on hover. 2: ids are listed beside the editor.
   const [columnSetting, setColumnSetting] = useUrlSetting(
@@ -252,8 +267,13 @@ const Home: NextPage<
   }, [setExample]);
   useEffect(() => {
     if (!draftLoaded) return;
-    if (draft == null) localStorage.removeItem(TEXT_KEY);
-    else localStorage.setItem(TEXT_KEY, draft);
+    try {
+      if (draft == null) localStorage.removeItem(TEXT_KEY);
+      else localStorage.setItem(TEXT_KEY, draft);
+    } catch {
+      // Over the storage quota (inline images are large): not saved
+      localStorage.removeItem(TEXT_KEY);
+    }
   }, [draft, draftLoaded]);
 
   const [whitespace, setWhitespace] = useUrlFlag("whitespace", true);
@@ -291,7 +311,12 @@ const Home: NextPage<
   const scorable = highlight === "logprobs" && ids != null && ids.length >= 2;
   const scores = useQuery({
     queryKey: ["logprobs", model, settledIds],
-    queryFn: () => fetchLogprobs(model, settledIds ?? []),
+    queryFn: () =>
+      fetchLogprobs(
+        model,
+        settledIds ?? [],
+        (tokens?.segments ?? []).flatMap((s) => (s.image ? [s.image] : []))
+      ),
     enabled: scorable && settledIds === ids,
     retry: false,
     staleTime: Infinity,
@@ -389,6 +414,24 @@ const Home: NextPage<
     const first = segment?.tokens[0];
     if (!segment || !first) return null;
 
+    if (segment.image) {
+      const { columns, rows } = segment.image;
+      const cell = hover?.cell;
+      return {
+        ids: [],
+        bits: null,
+        role: roles?.[i] ?? null,
+        newlines: [],
+        alternatives: [],
+        image: {
+          ...segment.image,
+          positions: columns * rows,
+          // The patch's position in the sequence, counting from 0
+          position: cell ? first.idx + cell.row * columns + cell.column : null,
+        },
+      };
+    }
+
     const start = segmentStarts[i] ?? 0;
     const newlines = [...segment.text]
       .map((char, at) => (char === "\n" ? start + at : -1))
@@ -420,6 +463,7 @@ const Home: NextPage<
       role: roles?.[i] ?? null,
       newlines,
       alternatives,
+      image: null,
     };
   }, [
     hover,
@@ -522,7 +566,10 @@ const Home: NextPage<
                   <ChevronDown size={14} className="opacity-50" />
                 </button>
               </PopoverTrigger>
-              <PopoverContent align="start" className="w-auto min-w-[12rem] p-1 text-sm">
+              <PopoverContent
+                align="start"
+                className="w-auto min-w-[12rem] p-1 text-sm"
+              >
                 <p className="px-2 py-1 text-xs text-slate-500">Highlight</p>
                 {(["none", "tokens", "roles", "logprobs"] as const).map(
                   (value) => {
@@ -618,6 +665,8 @@ const Home: NextPage<
             columns === 2 && "md:grid-cols-2"
           )}
           onMouseOver={(e) => {
+            // Images track the patch under the pointer on mouse move
+            if ((e.target as HTMLElement).closest(".image-grid")) return;
             // A newline mark stands for the token that holds its "\n"
             const mark = (e.target as HTMLElement).closest("[data-newline]");
             const el =
@@ -655,6 +704,36 @@ const Home: NextPage<
             if (e.clientX === x && e.clientY === y) return;
             mouse.current = { x: e.clientX, y: e.clientY };
             setTyping(false);
+
+            const grid = (e.target as HTMLElement).closest<HTMLElement>(
+              ".image-grid"
+            );
+            const token = grid?.dataset.token;
+            if (!grid || token == null) return;
+            const columns = Number(grid.dataset.columns);
+            const rows = Number(grid.dataset.rows);
+            const rect = grid.getBoundingClientRect();
+            const size = rect.width / columns;
+            const clamp = (n: number, max: number) =>
+              Math.min(max - 1, Math.max(0, Math.floor(n)));
+            const column = clamp((e.clientX - rect.left) / size, columns);
+            const row = clamp((e.clientY - rect.top) / size, rows);
+            const box = e.currentTarget.getBoundingClientRect();
+            const top = rect.top + row * size;
+            setHover((h) =>
+              h?.token === token &&
+              h.cell?.row === row &&
+              h.cell.column === column
+                ? h
+                : {
+                    token,
+                    left: rect.left - box.left + column * size,
+                    top: top - box.top,
+                    bottom: top - box.top + size,
+                    below: top < 220,
+                    cell: { row, column, size },
+                  }
+            );
           }}
         >
           {/* Other decorations (whitespace marks, placeholders) split a token
@@ -663,6 +742,17 @@ const Home: NextPage<
               first and last */}
           {hover != null && !typing && (
             <style>{tokenOutline(hover.token, hovered?.newlines ?? [])}</style>
+          )}
+          {hover?.cell != null && !typing && (
+            <div
+              className="pointer-events-none absolute z-10 bg-slate-900/20 ring-2 ring-slate-900"
+              style={{
+                left: hover.left,
+                top: hover.top,
+                width: hover.cell.size,
+                height: hover.cell.size,
+              }}
+            />
           )}
 
           {/* A separate element: positioning the token spans themselves would
@@ -681,7 +771,20 @@ const Home: NextPage<
                   top: hover.below ? hover.bottom : hover.top,
                 }}
               >
-                {hovered.ids.join(", ")}
+                {hovered.image
+                  ? [
+                      hovered.image.position != null &&
+                        `position ${hovered.image.position.toLocaleString(
+                          "en-US"
+                        )} · patch ${hover.cell!.column + 1},${
+                          hover.cell!.row + 1
+                        }`,
+                      `${hovered.image.columns}×${hovered.image.rows} patches`,
+                      `${hovered.image.width}×${hovered.image.height} px`,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")
+                  : hovered.ids.join(", ")}
                 {hovered.role != null &&
                   ` · ${hovered.role} · w ${lossWeight(hovered.role)}`}
                 {hovered.bits != null &&

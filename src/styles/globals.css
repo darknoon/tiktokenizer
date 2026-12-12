@@ -42,3 +42,22 @@
 .ProseMirror .ws-newline {
   @apply select-none text-slate-400;
 }
+
+/* Inline images: the data URI text is hidden behind the image's patch grid */
+.ProseMirror .image-source {
+  display: none;
+}
+.ProseMirror .image-grid {
+  @apply relative my-1 inline-block select-none bg-slate-100 align-top;
+}
+.ProseMirror .image-grid img {
+  @apply block max-w-none;
+}
+.ProseMirror .image-grid::after {
+  content: "";
+  @apply pointer-events-none absolute inset-0;
+  background-image: linear-gradient(to right, rgb(15 23 42 / 0.3) 1px, transparent 1px),
+    linear-gradient(to bottom, rgb(15 23 42 / 0.3) 1px, transparent 1px);
+  background-size: inherit;
+  box-shadow: inset -1px -1px rgb(15 23 42 / 0.3);
+}

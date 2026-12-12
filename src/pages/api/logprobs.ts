@@ -13,8 +13,20 @@ const tinkerModels: Record<string, string | undefined> = logprobModels;
 
 const requestSchema = z.object({
   model: z.enum(Object.keys(logprobModels) as [string, ...string[]]),
-  tokens: z.number().int().array().min(2).max(65536),
+  // -1 marks an image position; each image is a run of them, in order
+  tokens: z.number().int().min(-1).array().min(2).max(65536),
+  images: z
+    .object({
+      format: z.enum(["png", "jpeg"]),
+      data: z.string(),
+      positions: z.number().int().positive(),
+    })
+    .array()
+    .default([]),
 });
+
+// Inline images make requests large
+export const config = { api: { bodyParser: { sizeLimit: "64mb" } } };
 
 const resultSchema = z.union([
   z.object({
@@ -30,7 +42,7 @@ const resultSchema = z.union([
  * this runs scripts/logprobs.py: request on stdin, one line of JSON back.
  * The script reads TINKER_API_KEY from the server's environment.
  */
-function score(request: { model: string; tokens: number[] }) {
+function score(request: z.infer<typeof requestSchema>) {
   return new Promise<z.infer<typeof resultSchema>>((resolve) => {
     const child = spawn("uv", ["run", "--quiet", "scripts/logprobs.py"], {
       timeout: TIMEOUT_SECONDS * 1000,
@@ -76,10 +88,11 @@ export default async function handler(
     return res.status(400).json({ error });
   }
 
-  const { model, tokens } = input.data;
+  const { model, tokens, images } = input.data;
   const result = await score({
     model: overrides[model] || tinkerModels[model] || model,
     tokens,
+    images,
   });
   if (
     "logprobs" in result &&
