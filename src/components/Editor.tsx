@@ -319,6 +319,19 @@ export function Editor(props: {
       clipboardTextParser: (text) => new Slice(textToFragment(text), 1, 1),
       // Always paste the plain text. The HTML that editors and browsers put
       // on the clipboard loses newlines and skips the message splitting
+      // Dropping a text file replaces the whole text with the file's
+      handleDrop(view, event) {
+        const file = event.dataTransfer?.files[0];
+        if (!file) return false;
+        event.preventDefault();
+        void file.text().then((text) => {
+          const { doc, tr } = view.state;
+          view.dispatch(
+            tr.replaceWith(0, doc.content.size, textToFragment(text))
+          );
+        });
+        return true;
+      },
       handlePaste(view, event) {
         const text = event.clipboardData?.getData("text/plain");
         if (!text) return false;
