@@ -48,7 +48,7 @@
   display: none;
 }
 .ProseMirror .image-grid {
-  @apply relative my-1 inline-block select-none bg-slate-100 align-top;
+  @apply relative my-2 block select-none bg-slate-100;
 }
 .ProseMirror .image-grid img {
   @apply block max-w-none;
