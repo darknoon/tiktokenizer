@@ -256,8 +256,24 @@ const Home: NextPage<
 
   // Edited text survives a reload. An example that was only loaded is not
   // saved, so it still follows model switches.
+  // `?text=/traces/name.txt` opens a file from this server instead, and leaves
+  // the saved text alone.
   const [draftLoaded, setDraftLoaded] = useState(false);
   useEffect(() => {
+    const path = new URLSearchParams(window.location.search).get("text");
+    if (path != null && /^\/[^/\\]/.test(path)) {
+      const show = (text: string) => {
+        setDraft(text);
+        setExample((e) => ({ ...e, loads: e.loads + 1 }));
+      };
+      fetch(path)
+        .then((res) =>
+          res.ok ? res.text() : Promise.reject(new Error(String(res.status)))
+        )
+        .then(show)
+        .catch((error) => show(`Could not load ${path}: ${String(error)}`));
+      return;
+    }
     const saved = localStorage.getItem(TEXT_KEY);
     if (saved != null) {
       setDraft(saved);

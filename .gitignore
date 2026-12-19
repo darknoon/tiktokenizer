@@ -43,3 +43,5 @@ yarn-error.log*
 
 # hf
 public/hf
+# Local training traces, opened with ?text=/traces/name.txt
+/public/traces/
