@@ -12,6 +12,7 @@ import {
   Github,
   RectangleVertical,
   Twitter,
+  Loader2,
 } from "lucide-react";
 
 import BN from "bignumber.js";
@@ -521,13 +522,20 @@ const Home: NextPage<
                     scoreError != null && "text-red-600"
                   )}
                 >
-                  {logprobs != null
-                    ? formatPerplexity(shownPerplexity)
-                    : scoreError != null
-                    ? "failed"
-                    : scorable
-                    ? "…"
-                    : "–"}
+                  {logprobs != null ? (
+                    formatPerplexity(shownPerplexity)
+                  ) : scoreError != null ? (
+                    "failed"
+                  ) : scorable ? (
+                    <Loader2
+                      size={14}
+                      role="status"
+                      aria-label="Calculating perplexity"
+                      className="inline-block animate-spin align-[-2px] text-slate-500"
+                    />
+                  ) : (
+                    "–"
+                  )}
                 </span>{" "}
                 <span className="text-slate-500">ppl</span>
               </p>
